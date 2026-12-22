@@ -1,0 +1,25 @@
+# Terraform state and working directories
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+
+# Local operator values (IPs, subscription IDs, local paths)
+**/local.auto.tfvars
+
+# Secrets and private keys — never commit
+*.pem
+*.key
+.env
+.env.*
+
+# Runtime logs and scratch
+*.log
+logs/
+
+# OS/editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
