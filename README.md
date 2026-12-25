@@ -5,7 +5,8 @@ A single-user, Spot-priced cloud development workstation on **Azure** running **
 ## Status
 
 - **Design options decided** (2026-12-22): Azure Spot `NVadsA10_v5` family (chosen over AMD `NV12ads_V710_v5` specifically for stronger NVENC + KDE Wayland HDR10 support), region `westus3` primary, Sunshine + Moonlight, persistent `/home` disk.
-- **Docs written for owner review** — implementation (Terraform module, `ws.ps1` CLI, cloud-init scripts, Pester tests) has **not** been written yet. No cloud resources have been created.
+- **Design docs approved by owner (2026-12-22)** — Track 1 (local client prep) in progress. Azure CLI **2.94.1** and `vainfo` **2.22.0** are installed user-locally; RX 6700 XT HEVC Main/Main10 hardware decode is verified. Moonlight **6.2.0** is built and installed at `~/.local/bin/moonlight`; its PowerShell launcher selects native Wayland, AMD decode, and user-local Mesa **26.1.6**, and its Vulkan HDR10 capability check passes. Implementation of Terraform module, `ws.ps1` CLI, cloud-init scripts, and Pester tests has **not** been written yet. No production workstation has been deployed.
+- **Windows L4/Parsec probe completed (2026-12-24):** the disposable GCP VM `az-cloud-ws-probe-vws` is **stopped** with its disk preserved. The OMEN EDID override enabled 3840×2160, and Parsec negotiated 10-bit HEVC with AMD software decoding. Windows reported `advancedColorSupported = false`, and Parsec explicitly does not support HDR, so this path is excluded for the HDR requirement.
 
 ## Documents
 
@@ -24,7 +25,7 @@ A single-user, Spot-priced cloud development workstation on **Azure** running **
 - **OS**: Canonical Ubuntu `24.04` LTS (`Canonical:ubuntu-24_04-lts:server`), Gen 2, Secure Boot and vTPM disabled.
 - **NVIDIA GRID driver**: `595.91.07` (vGPU **20.2**), Microsoft Azure GRID installer, SHA-256 verified.
 - **Sunshine host**: `2026.914.233613` Ubuntu 24.04 `.deb` (KMS-capable package, not AppImage/Flatpak), SHA-256 verified.
-- **Moonlight client**: Moonlight Qt **6.2.0** (Flathub `com.moonlight_stream.Moonlight`) on local Debian 13 Plasma Wayland with AMD RX 6700 XT.
+- **Moonlight client**: Moonlight Qt **6.2.0** (native source build at pinned commit against Debian 13 system Qt 6 Wayland — no Flatpak or Snap; official AppImage bundles XCB-only Qt) on local Debian 13 Plasma Wayland with AMD RX 6700 XT.
 - **Toolchain pins**: Terraform `hashicorp/azurerm` provider `4.81.0` (exact pin + lock file), guest PowerShell (`pwsh`) `7.7.1` Linux x64 tarball (SHA-256 pinned).
 
 ## Planned Repository Layout (after spec approval)

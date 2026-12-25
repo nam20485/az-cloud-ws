@@ -1,7 +1,7 @@
 # 03 — Development and Implementation Plan
 
 **Prerequisite to implementation:** owner reviews and approves [`01-design.md`](01-design.md) and [`02-architecture-guide.md`](02-architecture-guide.md). No Terraform or script code is written before that approval.
-**Reference operator environment:** local machine is Debian 13 (`trixie`) KDE Plasma Wayland, `pwsh` and `terraform` already installed (`az` not yet installed).
+**Reference operator environment:** local machine is Debian 13 (`trixie`) KDE Plasma Wayland, `pwsh` and `terraform` already installed. Azure CLI **2.94.1** is installed user-locally at `~/bin/az`; `vainfo` **2.22.0** is installed at `~/.local/bin/vainfo`. Moonlight **6.2.0** is built and installed with a PowerShell launcher at `~/.local/bin/moonlight`; native Wayland, AMD decode, and Vulkan HDR10 capability are verified using user-local Mesa **26.1.6**.
 
 ---
 
@@ -13,6 +13,10 @@
 4. Pester 5 unit tests (`tests/`) with `> 85%` code coverage of PowerShell functions and mock-based tests (never touch real Azure in unit tests).
 5. Validation gate script (`scripts/validation.ps1`) running Pester coverage + Terraform `fmt`/`validate` + basic markdown/shell checks.
 6. Filled `docs/probe-results.md` recording measured Phase-0 probe facts from real logs (not assumed values) and updating `01-design.md` / `04-setup-guide.md` with the verified connector name and HDR outcome.
+
+### Completed probe exclusion (2026-12-24)
+
+The disposable GCP `g2-standard-12` / NVIDIA L4 Windows Server 2022 probe verified that an OMEN DisplayPort EDID override enables 3840×2160 and that Parsec can stream 10-bit HEVC using AMD software decoding. It did **not** satisfy HDR: Windows `DisplayConfigGetDeviceInfo` returned `advancedColorSupported = false`, and Parsec's current documentation explicitly says it does not support HDR. The VM is stopped with its disk preserved. Do not repeat the Windows Server 2022 + Parsec HDR probe; evaluate Linux EVDI + KDE + Sunshine or a different Windows/OS + Sunshine path instead.
 
 ---
 
@@ -62,9 +66,9 @@ az-cloud-ws/
 │   │   ├── ws-apply-display-mode.ps1        # kscreen-doctor atomic mode/HDR/WCG apply + verification log
 │   │   └── Set-GrubNvidiaOptions.ps1        # nvidia-drm.modeset=1 + optional forced connector EDID args + initramfs verify
 │   ├── client/
-│   │   ├── Install-MoonlightClient.ps1      # Flatpak install + overrides + local decode checks (Debian 13)
+│   │   ├── Install-MoonlightClient.ps1      # Pinned source build (system Qt 6 Wayland) + local decode checks (Debian 13; no Flatpak/Snap)
 │   │   ├── Save-MonitorEdid.ps1             # Read-only copy of local EDID + CTA-861 block summary + sha256
-│   │   └── Connect-Moonlight.ps1            # Optional helper launching flatpak Moonlight with env pins + URL host IP
+│   │   └── Connect-Moonlight.ps1            # Optional helper launching native Moonlight with strict Wayland env pins + host IP
 │   ├── image/
 │   │   └── New-WorkstationGoldenImage.ps1   # Phase 4 only: generalized image capture in Azure Compute Gallery
 │   └── lib/
@@ -116,9 +120,11 @@ az-cloud-ws/
 #### 0A — Local Moonlight client install and EDID capture
 
 Tasks:
-1. Run `scripts/client/Install-MoonlightClient.ps1` (or manual steps in `04-setup-guide.md` §1):
-   - `flatpak install -y flathub com.moonlight_stream.Moonlight` (v6.2.0 line).
-   - Apply user overrides: Wayland socket, `QT_QPA_PLATFORM=wayland`, `LIBVA_DRIVER_NAME=radeonsi`, `MESA_VK_DEVICE_SELECT=1002:73df`.
+1. Run `scripts/client/Install-MoonlightClient.ps1` (or manual steps in `04-setup-guide.md` §1 — **never** use Flatpak or Snap):
+   - Install Debian 13 native build + runtime packages via `apt` (incl. `qmake6`, `qt6-base-dev`, `qt6-declarative-dev`, `qt6-svg-dev`, `qt6-wayland`, `libva-dev`, `libsdl2-dev`, `libsdl2-ttf-dev`, FFmpeg dev libs, `libplacebo-dev`, and `qml6-module-*` runtime modules — exact verified list in `04-setup-guide.md` §1.1).
+   - Clone `https://github.com/moonlight-stream/moonlight-qt.git` to `~/.local/src/moonlight-qt`, `git checkout de2467e433821664cdd2224aad8c89a625be1ad9` (tag `v6.2.0`), `git submodule update --init --recursive`, `qmake6 moonlight-qt.pro "CONFIG+=release"`, `make -j$(nproc) release`.
+   - Install `app/moonlight` to `~/.local/bin/moonlight` (user-local, on `PATH`, no sudo install needed). Never silently fall back to Flatpak/Snap or the XCB-only AppImage.
+   - Launch with `QT_QPA_PLATFORM=wayland` (strict, no `;xcb` fallback), `LIBVA_DRIVER_NAME=radeonsi`, `MESA_VK_DEVICE_SELECT=1002:73df`; verify `libqwayland.so` loads (`QT_DEBUG_PLUGINS=1`).
    - Install `vainfo` (`sudo apt install -y vainfo` + `libdrm2` already present) and verify RX 6700 XT lists `VAProfileHEVCMain10 : VAEntrypointVLD` and `VAProfileHEVCMain : VAEntrypointVLD`.
 2. Confirm local HDR already enabled on target local monitor (`kscreen-doctor -o` shows `HDR: enabled` — already true on `DP-2` and `DP-3` today).
 3. Run `Save-MonitorEdid.ps1` over the **HDMI** cable connection from RX 6700 XT (`card0-HDMI-A-1`) to OMEN HDMI input:
@@ -155,7 +161,7 @@ Record in `docs/probe-results.md`:
 - Kernel cmdline (`cat /proc/cmdline`) confirming `drm.edid_firmware` + `video=<conn>:e` and `nvidia-drm.modeset=1` active.
 - `lsinitramfs` check that EDID `.bin` is inside initramfs.
 - `kscreen-doctor -o` before/after `hdr.enable` (exit code and `HDR:` state).
-- Stream results from local Moonlight 6.2.0 Flatpak at:
+- Stream results from local Moonlight 6.2.0 native Qt 6 Wayland build at:
   - `3840x2160@60` HDR10 (80 Mbps): Sunshine log lines captured for `Creating encoder`, `Color coding`, `Color depth`; Moonlight stats overlay values (resolution, fps, codec — screenshot or manual transcription into table; network RTT).
   - `2560x1440@120` HDR10 (80 Mbps): mode presence (`kscreen-doctor` Modes list — if 120 Hz mode missing from EDID, log `mode-not-in-edid` rather than failing silently; optionally patch unused DTD slot with `2560x1440@120` CVT-RB2 modeline and re-check sum byte — clearly labeled experimental).
   - `3840x2160@60` SDR fallback: verify encoder is `hevc_nvenc` (and record whether client negotiates HEVC Main10 or Main without HDR enabled).

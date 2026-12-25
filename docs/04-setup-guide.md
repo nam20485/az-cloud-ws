@@ -15,47 +15,71 @@ Primary design references: [`01-design.md`](01-design.md), [`02-architecture-gui
 
 Your machine already has:
 - Debian 13 KDE Plasma **Wayland**, `kscreen-doctor`, `kwin_wayland`.
-- RX 6700 XT (`1002:73df`, `/dev/dri/renderD128`) with Mesa VA-API and Vulkan drivers (`mesa-va-drivers` 25.0.7, `mesa-vulkan-drivers` 25.0.7) and `flatpak` installed.
+- RX 6700 XT (`1002:73df`, `/dev/dri/renderD128`) with Mesa VA-API and Vulkan drivers (`mesa-va-drivers` 25.0.7, `mesa-vulkan-drivers` 25.0.7). **Project hard rule: never install or use Flatpak or Snap.**
 - Both OMEN 32 OLED monitors (`DP-2` and `DP-3`) reporting `HDR: enabled` at 3840×2160.
 - A secondary **NVIDIA Quadro P400** (`10de:1cb3`) — which is why we pin decode to AMD below so Moonlight doesn't initialize VAAPI on the NVIDIA card.
 
-### 1.1 Install Moonlight Qt (Flathub Flatpak)
+### 1.1 Install Moonlight Qt 6.2.0 (Native Source Build — No Flatpak or Snap)
+
+**Installed and verified 2026-12-24:** the binary is at `~/.local/lib/moonlight-qt/moonlight`, with executable PowerShell launcher `~/.local/bin/moonlight`. Build dependencies are in `~/.local/opt/moonlight-deps`; the launcher also selects Mesa **26.1.6** from `~/.local/opt/mesa-hdr` (`trixie-backports`) because system Mesa **25.0.7** rejects HDR10 Vulkan surfaces. Runtime logs verify `libqwayland-generic.so`, AMD VAAPI accelerated rendering on Wayland, and successful Vulkan HDR10 capability selection. The build below remains the reproducible reference for a normal host-native `apt` setup.
+
+**Why a source build:** Flatpak and Snap are prohibited. `moonlight-qt` is not in Debian trixie's apt repositories, and the official `v6.2.0` AppImage was downloaded and extracted to inspect (SHA-256 `787b0dcbd42ae90620e76fb8d77d7c441ba6473a91c2d7fc3a0fc2466f992437`, `54,032,888` bytes) — its `usr/plugins/platforms/` contains **only `libqxcb.so`** (X11/XWayland), with no `libqwayland` plugin or `libQt6WaylandClient`. Running it on XWayland would break the native Wayland HDR pipeline. Building pinned source against Debian 13's system Qt 6 (`6.8.2`) gives native Wayland + VAAPI HDR on RX 6700 XT.
+
+All package names and versions below were verified in local apt metadata on this Debian 13 machine. (Upstream's README lists `libqt6svg6-dev`, which is not a Debian package — Debian's name is `qt6-svg-dev`.)
+
+1. Install build and Qt 6 Wayland runtime dependencies:
 
 ```bash
-flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-flatpak install -y flathub com.moonlight_stream.Moonlight
-flatpak info com.moonlight_stream.Moonlight | head -n 20
+sudo apt install -y \
+  build-essential git pkg-config qmake6 cmake \
+  qt6-base-dev qt6-base-dev-tools qt6-declarative-dev qt6-svg-dev qt6-wayland qt6-shadertools-dev \
+  qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-templates \
+  qml6-module-qtquick-layouts qml6-module-qtqml-workerscript qml6-module-qtquick-window \
+  libegl1-mesa-dev libgl1-mesa-dev libdrm-dev wayland-protocols libxkbcommon-dev \
+  libopus-dev libsdl2-dev libsdl2-ttf-dev libssl-dev \
+  libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
+  libva-dev libvdpau-dev libplacebo-dev
 ```
 
-Set per-user overrides so Moonlight uses **native Wayland** (not XWayland), AMD VAAPI driver, and the RX 6700 XT device for Vulkan:
+2. Clone and checkout pinned commit (`v6.2.0`), then build:
 
 ```bash
-flatpak override --user com.moonlight_stream.Moonlight \
-  --socket=wayland \
-  --env=QT_QPA_PLATFORM=wayland \
-  --env=LIBVA_DRIVER_NAME=radeonsi \
-  --env=MESA_VK_DEVICE_SELECT=1002:73df
+SRC_DIR="$HOME/.local/src/moonlight-qt"
+if [ ! -d "$SRC_DIR/.git" ]; then
+  git clone https://github.com/moonlight-stream/moonlight-qt.git "$SRC_DIR"
+fi
+cd "$SRC_DIR"
+git checkout de2467e433821664cdd2224aad8c89a625be1ad9
+test "$(git rev-parse HEAD)" = "de2467e433821664cdd2224aad8c89a625be1ad9" || { echo "Commit mismatch — aborting"; exit 1; }
+git submodule update --init --recursive
+qmake6 moonlight-qt.pro "CONFIG+=release"
+make -j"$(nproc)" release
+test -x app/moonlight
 ```
 
-Verify overrides are visible inside the Flatpak sandbox (Moonlight's manifest unsets `LIBVA_DRIVER_NAME`, so checking is essential — `flatpak override` entries are appended after manifest `finish-args`):
+3. Install binary to `~/.local/bin/moonlight` (already on `PATH`, no sudo needed):
 
 ```bash
-flatpak run --command=sh com.moonlight_stream.Moonlight -c \
-  'printf "QT_QPA_PLATFORM=%s\nLIBVA_DRIVER_NAME=%s\nMESA_VK_DEVICE_SELECT=%s\n" "$QT_QPA_PLATFORM" "$LIBVA_DRIVER_NAME" "$MESA_VK_DEVICE_SELECT"; ls -l /dev/dri'
+mkdir -p "$HOME/.local/bin"
+install -m 0755 "$HOME/.local/src/moonlight-qt/app/moonlight" "$HOME/.local/bin/moonlight"
+command -v moonlight
 ```
 
-Expected:
-- `QT_QPA_PLATFORM=wayland`
-- `LIBVA_DRIVER_NAME=radeonsi` (if it prints empty because of Flatpak's `unset-env` ordering, launch with explicit runtime env: `flatpak run --env=LIBVA_DRIVER_NAME=radeonsi --env=QT_QPA_PLATFORM=wayland --env=MESA_VK_DEVICE_SELECT=1002:73df com.moonlight_stream.Moonlight` — Phase 0 client helper script will wrap this command automatically)
-- `/dev/dri/renderD*` listed (granted by manifest's `--device=all`).
+Launch with the installed PowerShell wrapper, which sets `QT_QPA_PLATFORM=wayland` (strict, no `;xcb` fallback), `LIBVA_DRIVER_NAME=radeonsi`, `MESA_VK_DEVICE_SELECT=1002:73df`, the user-local library path, and the Mesa 26.1.6 RADV ICD:
+
+```bash
+QT_DEBUG_PLUGINS=1 moonlight 2>&1 | grep -m 3 -i 'wayland'
+```
+
+Expected: Qt plugin loader lines showing the host `/usr/lib/x86_64-linux-gnu/qt6/plugins/platforms/libqwayland.so` loaded (and **not** `libqxcb.so`). Close Moonlight normally after checking (its config lives directly in `~/.config/Moonlight Game Streaming Project/`). Phase 0's `Connect-Moonlight.ps1` helper wraps this exact launch environment.
 
 ### 1.2 (Optional but recommended) Verify HEVC Main10 decode with `vainfo`
 
-`vainfo` CLI is not currently installed on your machine. Install it and query the RX 6700 XT DRM render node directly:
+`vainfo` **2.22.0** is now installed user-locally at `~/.local/bin/vainfo`. Query the RX 6700 XT DRM render node directly:
 
 ```bash
 sudo apt install -y vainfo
-vainfo --display drm --device /dev/dri/renderD128 | grep -E 'Driver version|VAProfileHEVCMain'
+LIBVA_DRIVER_NAME=radeonsi ~/.local/bin/vainfo --display drm --device /dev/dri/renderD128 | grep -E 'Driver version|VAProfileHEVCMain'
 ```
 
 Look for:
@@ -82,10 +106,10 @@ Note: your local monitors run 3840×2160@240 HDR — that is fine for displaying
 
 ## 2. Launch Moonlight Client Settings Reference
 
-Launch from your KDE app menu or terminal:
+Launch from a terminal with the installed PowerShell wrapper, which applies native Wayland, AMD decode, and HDR-capable Mesa settings:
 
 ```bash
-flatpak run com.moonlight_stream.Moonlight
+moonlight
 ```
 
 Inside Moonlight **Settings** (gear icon), set:
@@ -180,15 +204,16 @@ After reading the EDID, you can unplug the extra HDMI cable or disable that extr
 
 ## 4. Install Azure CLI on Debian 13 and Log In
 
-Your machine currently has `pwsh` and `terraform`, but not `az`. Microsoft's `apt` repository support for Debian 13 can lag Debian releases, so the distro-independent official installer is the reliable route. Download the script first (so you can inspect it rather than blind-piping curl to bash):
+Your machine has `pwsh`, `terraform`, and Azure CLI **2.94.1** installed user-locally at `~/bin/az`. The CLI still needs interactive login. Microsoft's wrapper at `aka.ms/InstallAzureCli` currently downloads `virtualenv` **16.7.11**, which fails on this machine's Python 3.13; the working installation uses Python's standard `venv` module and the same PyPI `azure-cli` package:
 
 ```bash
-curl -fsSL https://aka.ms/InstallAzureCli -o /tmp/install-azure-cli.sh
-less /tmp/install-azure-cli.sh        # inspect if desired (q to quit)
-bash /tmp/install-azure-cli.sh        # installs az under ~/.azure or ~/lib/azure-cli and ~/bin/az
+python3 -m venv --clear "$HOME/lib/azure-cli"
+"$HOME/lib/azure-cli/bin/python" -m pip install azure-cli
+mkdir -p "$HOME/bin"
+ln -sfn "$HOME/lib/azure-cli/bin/az" "$HOME/bin/az"
 ```
 
-Then open a new terminal (or add the printed `bin` dir to `PATH` for this session) and log in with device code (works reliably from terminals):
+Open a new terminal (or add `~/bin` to `PATH` for this session) and log in with device code:
 
 ```bash
 export PATH="$HOME/bin:$PATH"
@@ -206,6 +231,8 @@ az account show --output table
 Azure Spot VMs are documented as supported on **Pay-As-You-Go (`003P`)**, **Sponsored (`0036P` and `0136P`)**, **Enterprise Agreement**, and **CSP** offers. If your credits came from **Azure for Students**, GPU SKUs and Spot availability are commonly restricted (often 0 GPU quota). Check in **Azure Portal → Subscriptions → your subscription → Overview / Properties → Offer ID** (and check remaining credits under **Cost Management + Billing → Credits** if your subscription type shows credits there). Note on Microsoft for Startups / Sponsored credits: GPU quotas may still default to 0 and require a support/portal quota request.
 
 ### 5.2 Check family vCPU quota and Spot quota in `westus3`
+
+**Current gate (checked 2026-12-24):** subscription policies now report `quotaId = PayAsYouGo_2014-09-01` and `spendingLimit = Off`. The `westus3` A10 family quota remains **0 vCPUs**; all three target A10 VM SKUs are listed with no SKU restrictions. Latest family request **`d7c1fe39-2d43-44d0-a86b-1c3b6daa6704`** failed with **`QuotaNotAvailableForResource`**, so GPU family access requires a support exception. The Spot quota is `lowPriorityCores` (`Total Regional Low-priority vCPUs`), currently **3 vCPUs**. Its 24-vCPU request was rate-limited with `RequestThrottled`; retry after **2026-12-24 06:17 PST**. Support ticket API operation **`7aa6e76b-eed8-46d2-84aa-ba1127c30fb3`** failed with **`InvalidSupportPlan`**: the current plan is **Free**, and API ticket creation requires a higher-tier support plan. No support ticket was created. Gate 0B remains open.
 
 Run these read-only queries (your account's localized quota names can vary — the first query lists every quota containing `NV` so you can spot the exact family name string):
 

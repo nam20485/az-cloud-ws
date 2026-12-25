@@ -11,7 +11,7 @@ flowchart LR
     subgraph Local["Local machine — Debian 13 KDE Plasma (Wayland)"]
         M1["OMEN 32 OLED #1 (DP-2)<br/>HDR10 enabled"]
         M2["OMEN 32 OLED #2 (DP-3)<br/>HDR10 enabled"]
-        ML["Moonlight Qt 6.2.0<br/>Flatpak, Wayland, radeonsi<br/>RX 6700 XT HEVC Main10 decode"]
+        ML["Moonlight Qt 6.2.0 (native build)<br/>Qt 6 Wayland, radeonsi<br/>RX 6700 XT HEVC Main10 decode"]
         CLI["ws.ps1 / AzCloudWs module<br/>(pwsh on Debian 13)"]
         TF["terraform (azurerm)<br/>local state"]
         M1 --- ML
@@ -162,7 +162,7 @@ Sunshine supports two Linux capture paths relevant to KDE Plasma Wayland (`captu
   - Does **not** rely on XDG portal permission dialogs — essential for unattended autologin.
   - `output_name` set to the exact connector name printed in Sunshine startup log (`Info: Detected display: <name> (id: ...)`).
 - **`capture = kwin` (Plasma-native fallback)**:
-  - Uses KDE's screencasting interface directly inside the logged-in KWin session (official Sunshine `kwin` capture choice). Runs in user session — no `cap_sys_admin` needed, no Flatpak (we install `.deb`).
+  - Uses KDE's screencasting interface directly inside the logged-in KWin session (official Sunshine `kwin` capture choice). Runs in user session — no `cap_sys_admin` needed, no sandbox (we install native `.deb`).
   - Good SDR fallback and useful diagnostic if KMS framebuffer format conversion misbehaves on vGPU. Phase 0 records whether `kwin` capture supports 10-bit/HDR on GRID or is limited to SDR/8-bit — we do not assume HDR through `kwin`.
 
 **Sunshine capability & group prerequisites (verified from Sunshine docs):**
@@ -184,7 +184,7 @@ Sunshine supports two Linux capture paths relevant to KDE Plasma Wayland (`captu
 
 Moonlight Qt uses hardware decode where available:
 - AMD RX 6700 XT (Navi 22) supports **HEVC Main10 hardware decode** via VAAPI (`VAProfileHEVCMain10` / `VAEntrypointVLD`) and Vulkan Video on Mesa 25.0.7. It does not need AV1 (AV1 not used on A10 anyway).
-- Because the machine also has a **Quadro P400** (`0000:b3:00.0`), Flatpak sandbox with `--device=all` sees both GPUs. Client launch environment pins AMD:
+- The client is a **native source build** (`~/.local/bin/moonlight`, built from pinned tag `v6.2.0` commit `de2467e433821664cdd2224aad8c89a625be1ad9` against system Qt 6 Wayland). It runs directly on the host with no sandbox and loads system Qt Wayland (`libqwayland.so`). Because the machine also has a **Quadro P400** (`0000:b3:00.0`), the process can see both GPUs; client launch environment pins AMD and strict Wayland:
   - `LIBVA_DRIVER_NAME=radeonsi` (forces Mesa AMD VAAPI driver rather than probing NVIDIA/nouveau).
   - `MESA_VK_DEVICE_SELECT=1002:73df` (if Moonlight's renderer uses Vulkan, forces physical device vendor/device ID `1002:73df` — RX 6700 XT).
   - `QT_QPA_PLATFORM=wayland` (ensures Moonlight window runs natively on Wayland, not XWayland — important for KWin HDR output path).
@@ -212,7 +212,7 @@ Moonlight Qt uses hardware decode where available:
 | Terraform state | `infra/terraform/terraform.tfstate` (local backend; `.gitignore`d) | Local machine | Azure resource IDs, rendered `custom_data` hash |
 | Guest bootstrap sentinel | `/var/lib/ws/bootstrap-complete.json` on OS disk | Survives deallocate, lost on `reprovision` (recreated) | Mount UUID, driver version, config hash |
 | Sunshine admin user/password | Created interactively on first visit to Web UI, stored hashed in Sunshine config dir (`~/.config/sunshine/sunshine_state.json`) | **On `/home`** → survives `reprovision`! | Operator-chosen password (never in cloud-init) |
-| Moonlight pairing certificates | Sunshine `~/.config/sunshine/` on `/home` + Moonlight config dir on local machine (`~/.config/Moonlight Game Streaming Project` or Flatpak `~/.var/app/com.moonlight_stream.Moonlight/config/...`) | **On `/home`** → pairing **survives `reprovision`**! | Paired client public certs |
+| Moonlight pairing certificates | Sunshine `~/.config/sunshine/` on `/home` + Moonlight config dir on local machine (`~/.config/Moonlight Game Streaming Project/`) | **On `/home`** → pairing **survives `reprovision`**! | Paired client public certs |
 | SSH host keys | `/etc/ssh/` on OS disk | Lost on `reprovision` (expected — client `StrictHostKeyChecking=accept-new` or `known_hosts` cleanup documented for VM public IP) | Generated per fresh VM |
 | User dev credentials (`gh`, git keys) | Operator-created in `/home/<user>` after login | Survive `reprovision` | Documented in setup guide |
 
@@ -228,7 +228,7 @@ Moonlight Qt uses hardware decode where available:
 | VM boots to SSH, black screen / Moonlight error connecting | SDDM started on non-GPU connector or `/home` not mounted | `findmnt /home`; `loginctl list-sessions`; `cat /var/lib/ws/bootstrap-home-error` | Mount `/home`, restart `sddm`; run `ws-apply-display-mode.ps1` |
 | `kscreen-doctor ... hdr.enable` returns error / `applying config failed` | Forced connector not HDMI or EDID lacks required blocks | `kscreen-doctor -o`; check `edid-decode` output for `c45d37` / HDR Static Metadata; `cat /sys/kernel/cmdline` | Switch connector to `HDMI-A-1` with real HDMI EDID; if still rejected on GRID slice → `Sdr10Bit` mode |
 | Sunshine streams but log shows `Color coding: SDR` | Host HDR disabled at stream start, or client requested SDR | `journalctl --user -u app-dev.lizardbyte.app.Sunshine --since -5m` (or `~/.config/sunshine/sunshine.log`); check client HDR checkbox | Enable host HDR (`kscreen-doctor`), enable HDR in Moonlight, ensure local monitor HDR enabled |
-| Moonlight "HEVC Main10 / HDR not supported" grayed out | Client running X11/XWayland or wrong GPU VAAPI driver | Flatpak run `printenv QT_QPA_PLATFORM LIBVA_DRIVER_NAME`; `vainfo` on host (`vainfo --display drm --device /dev/dri/renderD128`) | Apply Flatpak overrides; use `LIBVA_DRIVER_NAME=radeonsi`; restart local KDE Wayland session if needed |
+| Moonlight "HEVC Main10 / HDR not supported" grayed out | Client running on XCB/XWayland or wrong GPU VAAPI driver | Launch with `QT_DEBUG_PLUGINS=1` and confirm `libqwayland.so` loaded; check `QT_QPA_PLATFORM=wayland LIBVA_DRIVER_NAME=radeonsi`; `vainfo --display drm --device /dev/dri/renderD128` | Relaunch native client with `QT_QPA_PLATFORM=wayland LIBVA_DRIVER_NAME=radeonsi MESA_VK_DEVICE_SELECT=1002:73df`; restart local KDE Wayland session if needed |
 | Video lags / CPU spikes on VM | Sunshine fell back to software encoder or AV1 | Sunshine log `Creating encoder` line — must be `hevc_nvenc`, not `libx265`/`libx264` software | Keep `encoder = nvenc`, `av1_mode = 1`, `hevc_mode = 3`; check GPU driver loaded with `nvidia-smi` |
 | Stream stutters at fixed interval | HDR/VSync/capture mismatch or VM on shared Wi-Fi | Moonlight `Ctrl+Alt+Shift+S` stats (`network` latency, dropped frames); `kms_vblank_capture` option | Use wired Ethernet to router on local machine if Wi-Fi jitter; test `kms_vblank_capture = enabled` (opt-in KMS pacing) |
 | Rebuilt VM warns "REMOTE HOST IDENTIFICATION HAS CHANGED" | Fresh OS disk has new SSH host keys on same static public IP | SSH warning shows fingerprint | Remove stale host key line (`ssh-keygen -R <public-ip>`) — document safe verification against Terraform-fetched fingerprint rather than blind disabling |

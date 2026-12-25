@@ -6,6 +6,7 @@ Provision and operate a single-user Azure Spot GPU development workstation (Ubun
 
 ## Conventions and Hard Rules
 
+- Never use **Flatpak** or **Snap** packages or sandboxes anywhere in this project (local client, remote VM, scripts, docs, or tests). Install host-native packages (`.deb`/`apt`) or verified official standalone binaries (e.g. AppImage or upstream tarball).
 - Write scripts and the operator CLI in **cross-platform PowerShell (`pwsh`)**, using approved PowerShell verbs for functions (`Start-CloudWorkstation`, `Stop-CloudWorkstation`, `Get-CloudWorkstation`, `Reset-CloudWorkstation`, `Connect-CloudWorkstation`). Cloud-init's YAML wrapper may be minimal shell only to invoke `pwsh` or the installer `.run` binary.
 - Never destroy, overwrite, or reformat the `/home` managed disk during normal operations or re-provisioning. Keep `lifecycle { prevent_destroy = true }` on `azurerm_managed_disk.home`, `delete_on_termination = false` on its attachment, and never run un-scoped `terraform destroy` for routine teardown.
 - Pin external installers by version URL and SHA-256. Never switch the NVIDIA driver to `ubuntu-drivers` CUDA packages on Azure vGPU; use only the Azure-supported GRID driver for `NVadsA10_v5` with Secure Boot and vTPM disabled.
