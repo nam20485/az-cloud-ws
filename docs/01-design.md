@@ -46,17 +46,23 @@ The operator's local machine **is** the machine this session ran on (read-only i
 | ID | Decision | Rationale and alternatives rejected |
 |---|---|---|
 | **D1** | **Provider: Azure Spot VM** | Uses operator's existing Azure credits. Real Spot pricing in `westus3` is ~81% below on-demand. AWS/GCP require separate accounts and paid/quota upgrades for GPU spot. |
-| **D2** | **GPU family: `NVadsA10_v5` (NVIDIA A10), not `NV12ads_V710_v5`** | A10 GRID vGPU includes NVENC Main10 hardware encode and Microsoft-redistributed GRID drivers for Ubuntu 24.04. V710's official Linux graphics path pins kernel 6.8, uses a hidden-repo proprietary driver, and documents X11 + x11vnc (`WaylandEnable=false`) rather than Wayland/KMS. V710 would also cost more in `westus` ($0.240 vs $0.264 A10 `NV12` — comparable, but with worse HDR streaming maturity). |
-| **D3** | **Default SKU: `Standard_NV12ads_A10_v5`** | 12 vCPU, 110 GiB RAM, 8 GB VRAM, 360 GiB local temp at $0.1678/h Spot. Alternatives kept as parameter values: `Standard_NV6ads_A10_v5` (6 vCPU, 55 GiB RAM, 4 GB VRAM, 180 GiB temp — $0.0839/h) for cheap desktop-only use; `Standard_NV18ads_A10_v5` (18 vCPU, 220 GiB RAM, 12 GB VRAM, 720 GiB temp — $0.2957/h) for 12 GB VRAM. |
-| **D4** | **Region: `westus3` (Phoenix), not East US / V710 regions** | Same $0.1678 Spot price as East US, lower latency from LA. Fallback SKU order within `westus3` (`NV12ads` → `NV6ads` → `NV18ads`) keeps the same `/home` disk attachable. Cross-region fallback (`westus2`/`eastus`) requires a snapshot/copy of `/home` (§7.4). |
-| **D5** | **OS: Ubuntu 24.04 LTS (not 26.04 or Debian 12/13)** | Official Microsoft GRID matrix explicitly lists Ubuntu 24.04 with `vGPU20.2` and `vGPU19.6 (LTS)`. 24.04 ships Plasma 6 / KWin Wayland with mature `kscreen-doctor` HDR support. |
-| **D6** | **Guest config scripts in PowerShell (`pwsh`)** | Cross-platform, matches operator preference and repository conventions. Terraform `custom_data` is a thin cloud-config that downloads the pinned bootstrap payload or runs the rendered `pwsh` script. |
-| **D7** | **Protocol: Sunshine (`.deb`) + Moonlight Qt 6.2.0 (native source build)** | Open-source, free, NVENC Main10 (`hevc_mode = 3`), KMS or KWin capture on Linux. Moonlight client runs natively on Qt 6 Wayland from pinned source (owner prohibits Flatpak and Snap; official AppImage ships XCB-only Qt and would run on XWayland). Rejected: xrdp/x11vnc (8-bit/slow), KRdp RDP (no reliable HDR10 pipeline), Amazon DCV (license required off AWS; 10-bit HDR pipeline less direct), HP Anyware (new license sales ended 2026-05-07, EOL), Parsec (officially does not support HDR; Windows Server 2022 L4 probe verified 3840×2160 and 10-bit SDR, but Windows reported `advancedColorSupported = false`), VNC (bandwidth/latency poor for HDR). |
+| **D2** | **GPU family: `NV12ads_V710_v5` (AMD Radeon PRO V710)** | The V710 probe passed full-desktop SDR and HEVC Main10 HDR at approximately 60 FPS with AMD composition, zero-copy DMA-BUF capture, and VAAPI encoding. The earlier A10 choice is superseded by measured evidence and available eastus quota. |
+| **D3** | **Default SKU: `Standard_NV12ads_V710_v5`** | 12 vCPU, 64 GiB RAM, 12 GB VRAM, and 768 GiB local NVMe. This is the exact validated SKU; no untested GPU substitution. |
+| **D4** | **Region: eastus** | V710 family quota and capacity were verified by a successful deployment. The managed OS and `/home` disks remain in the same region. |
+| **D5** | **OS: Ubuntu 26.04 + KDE Plasma Wayland** | This is the exact environment that passed the AMD/Hermes HDR acceptance test. |
+| **D6** | **Guest config scripts in PowerShell (`pwsh`)** | Cross-platform, matches operator preference and repository conventions. Terraform `custom_data` is a thin cloud-config that invokes the rendered `pwsh` bootstrap. |
+| **D7** | **Protocol: Hermes 0.8.1 + Hermes-KMS 0.5.0 + native Moonlight 6.2.0** | The measured production path is VAAPI HEVC Main10 HDR over Hermes-KMS with zero-copy capture. No Flatpak or Snap. The earlier Sunshine/NVIDIA path is superseded. |
 | **D8** | **Eviction policy: `Deallocate` default; `Delete` optional** | `Deallocate` preserves the OS disk and VM identity; restarting an existing Spot VM is simpler and faster than full re-provision. `max_bid_price = -1` avoids price-triggered evictions. |
 | **D9** | **Persistent `/home` on separate managed disk, never VM-coupled** | Survives Spot `Delete` evictions and Terraform VM replacement. `prevent_destroy = true` guards against accidental `terraform destroy`. |
 | **D10** | **No VMSS ("MIG") for v1** | GCP MIG / Azure VMSS recreate VMs automatically, but stateful `/home` disk attachment and EDID customization complicate multi-instance semantics. A standalone Spot VM + small PowerShell retry loop is simpler, cheaper to reason about, and sufficient for one user. |
 | **D11** | **Network access: NSG source-IP allowlist + SSH tunnel for Sunshine web UI** | Moonlight ports allowed only from operator's IP CIDR. Sunshine config UI (`47990`) is never exposed publicly; operator reaches it via `ssh -L 47990:127.0.0.1:47990`. Tailscale documented as optional alternative. |
 | **D12** | **No secrets in `custom_data` / Terraform state** | SSH uses key auth (`disable_password_authentication = true`). Sunshine admin credentials are created interactively by operator over SSH tunnel after first boot. |
+
+### AMD V710 / Hermes probe results (2026-12-25)
+
+A disposable eastus `Standard_NV12ads_V710_v5` / Hermes probe reached 2560×2160@60 SDR with zero-copy DMA-BUF capture and VAAPI HEVC, but delivered only **13.56 incoming/decode/render FPS** over 2 minutes 28 seconds. Network/jitter loss was 0.00%, host processing averaged 5.9 ms, and local decode averaged 0.66 ms. This fails the sustained-60-FPS production gate; the encoded stream was 8-bit HEVC Main/NV12. The VM was deallocated after testing and had no persistent `/home` disk.
+
+A follow-up renderer-only probe verified KWin hardware composition: only connected `Virtual-1` remained as primary, Wayland EGL reported **AMD Radeon PRO V710**, and a KWin restart produced no software-fallback messages. The working configuration uses `initial_enabled=1`, a udev `/dev/amd-v710-render` alias, `KWIN_RENDER_NODES=/dev/amd-v710-render`, and `KWIN_DRM_DEVICES=/dev/amd-v710-render:/dev/dri/by-path/platform-hermes-kms.0-card`. Hermes was masked for the check, then unmasked and left enabled but inactive. Sustained stream FPS remains unverified; the VM was deallocated again.
 
 ---
 
@@ -206,6 +212,47 @@ Verified 2026 research on NVIDIA proprietary driver (`595.x`, Plasma 6.6 Wayland
 **Mode B (`Sdr10Bit`) details**: If client Moonlight only negotiates HEVC Main10 when HDR is enabled, Mode B runs **SDR Rec.709 at high bitrate (100–120 Mbps)** with `nvenc_spatial_aq = enabled` and `nvenc_twopass = quarter_res` (or `full_res` on idle CPU budget) rather than pretending SDR HEVC Main is 10-bit. This honesty rule prevents claiming 10-bit when the pipeline is 8-bit.
 
 ---
+
+### 6.4 GCP L4/Hermes probe findings (2026-12-24)
+
+The GCP probe established part of the target display path and isolated the remaining capture failure:
+
+| Check | Measured evidence | Interpretation |
+|---|---|---|
+| Virtual display | `Virtual-1` at 3840×2160@60 with HDR and wide color gamut enabled | KWin can present the required virtual output |
+| Encoder | `hevc_nvenc`, 10-bit, Rec.2020 + SMPTE ST 2084 PQ | NVENC HDR negotiation works |
+| Client | Usable KDE desktop at 3840×2160@60, about 43 ms network latency and 0% drops | Moonlight can display the remote session |
+| Import health | No DMA-BUF/OpenGL import errors in the verified stream logs | The earlier stock-Sunshine `0x0502` failure was avoided |
+| Capture format | **AR24 CPU copy**, about 13.5 FPS and 40 ms host processing per frame | Acceptance fails: 8-bit capture and poor performance |
+
+Required probe-specific configuration and lessons:
+
+- Run exactly one system-managed Hermes instance. Disable the user-level `az-cloud-ws-hermes.service` duplicate. Set `QT_QPA_PLATFORM=wayland`, `XDG_CURRENT_DESKTOP=KDE`, and `XDG_SESSION_DESKTOP=KDE` on the system unit so `kscreen-doctor` works and Hermes detects KWin.
+- Keep `~/.config` owned by the desktop user. Force **Create a Virtual Display** for the `Desktop` app, and enable **Direct Internet connections** for the paired device in Device Management.
+- Install `hermes-kms-compositor_0.5.0-1_amd64.deb` for 10-bit KWin capture. The verified package SHA-256 is `ed43645f69e192606c25be0f11b003bc80a6c8c8d13534756a47037df5c0e399`. The session switch is `~/.config/hermes-kms/kwin-session` with `enabled` as its first line.
+- Install `hermes-kms-seatd_0.5.0-1_all.deb` for host render access (SHA-256 `1e2a03c176b940e115db318a464894cabad70a24b6781f4fb2560e13cdb7859c`). Verify direct read/write access to `/dev/dri/renderD128`; the seat helper can reset its ACL mask to read-only at boot. Do not hardcode card indices because their numbering changes across boots.
+- The preload was observed mapped into KWin, but AR24 persisted on KWin 6.6.7. Package presence alone does not prove GPU pairing or capture precision.
+
+`hdr_mode = "Auto"` remains unresolved. Do not select `Hdr10` from negotiated codec values alone. The acceptance gate requires a sustained **60 FPS** stream with a 10-bit framebuffer format (**AR30**, **AB30**, or **XR30**) and a usable desktop before production implementation.
+
+### 6.5 Punktfunk patched-gamescope follow-up (2026-12-25)
+
+Punktfunk 0.49.0 and `punktfunk-gamescope` `3.17.0.pfhdr45-1` separated the game and desktop results:
+
+| Path | Measured evidence | Interpretation |
+|---|---|---|
+| KWin `Desktop` | 3840×2160@60 HEVC, BGRx DMA-BUF capture, `hdr=false`, 8-bit NVENC | SDR only; does not meet the HDR desktop requirement |
+| Dedicated gamescope `vkcube (test)` | 3840×2160@60 HEVC Main10, zero-copy P010, color primaries 7 (BT.2020), transfer 14 (SMPTE 2084 PQ) | End-to-end HDR10 game path passes |
+| Host performance | 30-second recording: 60.006 FPS, zero dropped/repeated frames, 19 µs median capture, 167 µs median encode | Sustained host-side 60 FPS passes for the game path |
+| Client performance | 4-minute-50-second summary: 60.00 incoming/decode FPS, 59.96 render FPS, 0.00% network drops, 0.03% jitter loss, 73 ms average network latency, 0.59 ms decode, 6.61 ms render | Main10 VAAPI decode and Vulkan/libplacebo rendering pass |
+
+The successful capture was planar **P010**, not packed AR30/AB30/XR30, and it required a host-spawned patched gamescope. Punktfunk documents its KWin virtual outputs as SDR-only, so this result does not close the full-desktop acceptance gate. A stale Sunshine UUID in Moonlight's existing profile also caused pairing rejection; an isolated portable profile and Punktfunk's local `ctl pin` ceremony resolved it.
+
+### 6.6 Hermes reduced-resolution SDR fallback (2026-12-25)
+
+Dropping HDR does not remove the capture bottleneck. At **2560×2160@60 with HDR explicitly disabled**, Hermes still selected **AR24 CPU-copy capture**. Over 2 minutes 13 seconds, Moonlight measured **13.56 incoming/decode/render FPS**, 22.4 ms average host processing, 0.00% network/jitter loss, and 73 ms average network latency.
+
+**GPU rendering/capture is a hard production requirement, and 13–18 FPS is unusable.** Reduced-resolution SDR is therefore rejected on this Hermes/NVIDIA L4 configuration. Upstream documents NVIDIA's current Hermes consumer as a CPU scanout copy with GPU conversion/encoding; its NVIDIA zero-copy work remains experimental.
 
 ## 7. Storage Durability, Spot Lifecycle, and Re-Provisioning
 
