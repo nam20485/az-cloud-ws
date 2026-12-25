@@ -1,12 +1,30 @@
 # az-cloud-ws — Azure Spot GPU Cloud Workstation
 
-A single-user, Spot-priced cloud development workstation on **Azure** running **Ubuntu 24.04 LTS + KDE Plasma 6 (Wayland)** with **NVIDIA A10 (GRID)**, remote desktop streaming via **Sunshine + Moonlight (HEVC Main10, HDR10 target)**, a persistent `/home` managed disk, fast local temp storage for scratch/build caches, and reproducible **Terraform + PowerShell (`pwsh`) + cloud-init** provisioning.
+A single-user, Spot-priced cloud development workstation on **Azure** running **Ubuntu 26.04 + KDE Plasma Wayland** with **AMD Radeon PRO V710**, remote desktop streaming via **Hermes + Moonlight (HEVC Main10 HDR)**, persistent Premium SSD v2 OS and `/home` disks, fast local NVMe scratch, and reproducible **Terraform + PowerShell (`pwsh`) + cloud-init** provisioning.
 
 ## Status
 
-- **Design options decided** (2026-12-22): Azure Spot `NVadsA10_v5` family (chosen over AMD `NV12ads_V710_v5` specifically for stronger NVENC + KDE Wayland HDR10 support), region `westus3` primary, Sunshine + Moonlight, persistent `/home` disk.
+- **Design options decided** (2026-12-25): eastus `Standard_NV12ads_V710_v5`, persistent 128 GiB Premium SSD v2 OS and 512 GiB Premium SSD v2 `/home`, both at 22,800 IOPS / 540 MB/s. Local NVMe is disposable `/mnt/scratch` only. The earlier A10/westus3 direction is superseded.
 - **Design docs approved by owner (2026-12-22)** — Track 1 (local client prep) in progress. Azure CLI **2.94.1** and `vainfo` **2.22.0** are installed user-locally; RX 6700 XT HEVC Main/Main10 hardware decode is verified. Moonlight **6.2.0** is built and installed at `~/.local/bin/moonlight`; its PowerShell launcher selects native Wayland, AMD decode, and user-local Mesa **26.1.6**, and its Vulkan HDR10 capability check passes. Implementation of Terraform module, `ws.ps1` CLI, cloud-init scripts, and Pester tests has **not** been written yet. No production workstation has been deployed.
 - **Windows L4/Parsec probe completed (2026-12-24):** the disposable GCP VM `az-cloud-ws-probe-vws` is **stopped** with its disk preserved. The OMEN EDID override enabled 3840×2160, and Parsec negotiated 10-bit HEVC with AMD software decoding. Windows reported `advancedColorSupported = false`, and Parsec explicitly does not support HDR, so this path is excluded for the HDR requirement.
+
+## Current Probe Results (2026-12-25)
+
+The GCP L4/Hermes probe reached a **partial** 4K HDR result. Moonlight paired, Hermes-KMS created `Virtual-1` at 3840×2160@60 with HDR/WCG, and a usable KDE desktop streamed with HEVC 10-bit HDR, Rec.2020 + SMPTE ST 2084 PQ, about 43 ms network latency, 0% drops, and no DMA-BUF/OpenGL import errors. The initial 4K60 HEVC Main10 SDR path also worked.
+
+Full acceptance is blocked by the capture path: Hermes still reports 8-bit **AR24 CPU copy**, with a measured slow path of about **13.5 FPS** and **40 ms host processing per frame**. The official `hermes-kms-compositor` 0.5.0-1 package is installed and its preload is mapped, but the 10-bit GPU-captured path has not activated. Production implementation remains gated on a sustained 60 FPS AR30/AB30/XR30 result.
+
+The 2026-12-25 Punktfunk 0.49.0 / patched-gamescope probe passed a **dedicated game** stream at 3840×2160@60 with HEVC Main10 and zero-copy P010 BT.2020/PQ. The host recording measured 60.006 FPS with zero drops/repeats; Moonlight reported 60.00 decode FPS and 59.96 render FPS over 4 minutes 50 seconds. Punktfunk's KWin `Desktop` route negotiated 8-bit SDR, so a usable full HDR desktop remains unproven. The successful capture was P010 rather than packed AR30/AB30/XR30.
+
+A separate Hermes test at **2560×2160@60 SDR** also failed production acceptance: AR24 CPU-copy capture with **13.56 incoming/decode/render FPS** over 2 minutes 13 seconds, despite 0.00% network/jitter loss. GPU rendering/capture is a hard requirement, and 13–18 FPS is unusable, so lower-resolution SDR does not rescue the Hermes/L4 path.
+
+The Azure AMD V710 probe reached zero-copy DMA-BUF capture and VAAPI HEVC at **2560×2160@60 SDR**, but still failed acceptance: **13.56 incoming/decode/render FPS** over 2 minutes 28 seconds, with 5.9 ms host processing, 0.66 ms decode, 0.00% network/jitter loss, and 68 ms average network latency. The encoded stream was 8-bit HEVC Main/NV12. The exact host frame-pacing cause is unproven. `az-cloud-ws-probe-amd-v710` is **deallocated** and had no persistent `/home` disk.
+
+A follow-up renderer-only test passed: KWin used only connected `Virtual-1` as primary, and Wayland EGL reported **AMD Radeon PRO V710** with no software-fallback messages after a KWin restart. The working configuration uses `initial_enabled=1`, a udev `/dev/amd-v710-render` alias, `KWIN_RENDER_NODES=/dev/amd-v710-render`, and `KWIN_DRM_DEVICES=/dev/amd-v710-render:/dev/dri/by-path/platform-hermes-kms.0-card`. Hermes was masked during the check and later unmasked but left inactive.
+
+The subsequent SDR stream measured **59.71 incoming/decode FPS and 59.70 render FPS** with 0.00% network loss. The HEVC Main10 HDR stream measured **59.69 incoming/decode FPS and 59.60 render FPS**, with 0.00% network loss and 0.14% jitter loss. Live HDR overlay showed **60.36 FPS**. The production display gate passed; the approved specification is `docs/superpowers/specs/2026-12-25-amd-v710-production-design.md`.
+
+All three VMs are stopped. `az-cloud-ws-probe-hermes-east1c` was created from the original Hermes disk after `advice.capacity` recommended that zone; `us-west1-b` VM creation failed with a stockout. The original disks, the `us-west1-b` and `us-east1-c` disks, and snapshot `az-cloud-ws-probe-hermes-west1b-seed` remain at approximately **$54.40/month**, plus snapshot storage. Cleanup requires owner approval. No production Terraform, PowerShell module, cloud-init scripts, or Pester tests have been written yet.
 
 ## Documents
 
