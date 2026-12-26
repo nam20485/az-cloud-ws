@@ -81,6 +81,6 @@ pwsh -NoProfile -File scripts/validation.ps1
 git diff --check
 ```
 
-Latest result: **46/46 tests passed**, **96.67% coverage of 90 PowerShell commands**, with Terraform formatting and validation green. Remove the generated `coverage.xml` after validation if it is not needed for inspection.
+Latest result: **47/47 tests passed**, **96.67% coverage of 90 PowerShell commands**, with Terraform formatting and validation green. Remove the generated `coverage.xml` after validation if it is not needed for inspection.
 
 No production implementation phase remains open. Optional follow-up work includes scheduled snapshots or Azure Backup, each requiring a new owner-approved change. Keep the production VM, both active disks, both snapshots, and the gallery image unless the owner explicitly authorizes a different lifecycle action.
