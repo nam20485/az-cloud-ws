@@ -33,7 +33,7 @@ resource "azurerm_linux_virtual_machine" "ws" {
       publisher = "Canonical"
       offer     = "ubuntu-26_04-lts"
       sku       = "server"
-      version   = "latest"
+      version   = "26.04.202612130"
     }
   }
 

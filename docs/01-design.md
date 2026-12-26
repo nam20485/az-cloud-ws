@@ -18,7 +18,7 @@ Build an on-demand development workstation in Azure that uses existing Azure cre
 | HDR 10-bit color | Primary goal: **true HDR10** (BT.2020 + SMPTE ST 2084 PQ, 10-bit HEVC Main10). Fallback: **10-bit color SDR** (Main10 if client offers it without HDR, else high-bitrate SDR HEVC tuned for text). Both outcomes are explicitly probed in Phase 0. |
 | Resolution / refresh | Primary: **3840×2160 @ 60 Hz** HDR10. Secondary candidate: **2560×1440 @ 120 Hz** HDR10 (tested in Phase 0). **4K@120 is explicitly out of scope for headless NVIDIA** (see §6.2). |
 | Fast HD access / NVMe | Local temp storage (`NV12ads_A10_v5` has **360 GiB** local temp disk) used for rebuildable build caches/scratch. Persistent state lives on SSD managed disks, never local temp. |
-| Separate `/home` | Dedicated **256 GiB Premium SSD (P15)** managed disk mounted at `/home`, independent lifecycle (`prevent_destroy = true`, `saved-plan no-delete guard`). |
+| Separate `/home` | Dedicated **512 GiB Premium SSD v2** managed disk mounted at `/home`, independent lifecycle (`prevent_destroy = true`, `saved-plan no-delete guard`). |
 | Fast/easy automated provision & boot | **Terraform (`azurerm`)** for infrastructure + **cloud-init** invoking a **PowerShell (`pwsh`)** bootstrap script for guest config. Phase 4 adds a custom golden image to cut rebuild time. |
 | Re-provision | Idempotent `pwsh` CLI (`up`, `down`, `status`, `reprovision`, `connect`), preserving `/home`. Handles Spot eviction (`Deallocate` policy default) with restart/retry logic. |
 | Free credits / subscriptions | Uses existing Azure credits. Spot requires supported offer types (`0036P`/`0136P` Sponsored, `003P` PAYG, EA, CSP). GPU/Spot quota preflight is mandatory. |
@@ -86,9 +86,9 @@ A follow-up renderer-only probe verified KWin hardware composition: only connect
 
 | Disk | Type / size | Lifecycle | Mount / role |
 |---|---|---|---|
-| OS disk | Managed Premium SSD (LRS), 128 GiB (`P10` class size) | Deleted/recreated with VM; survives `Deallocate` (unlike Ephemeral OS disk, which would be wiped on deallocate) | `/` — OS, installed packages, drivers, system config. Preserved across deallocate/start cycles. |
-| `/home` data disk | Managed **Premium SSD LRS, 256 GiB (`P15`)** | `create_option = "Empty"` (first format only), `lifecycle { prevent_destroy = true }`, attachment `saved-plan no-delete guard`, `lun = 0`, `caching = "None"` | Mounted at **`/home`** as `ext4` (label `ws-home`). Holds user home, repos, `.git` remotes/config, dev toolchains, dotfiles. Billed while stopped ($34.56/mo). |
-| Local temp disk | VM-local temp storage (360 GiB on `NV12ads_A10_v5`) | Ephemeral — wiped on deallocate/stop/reallocate/eviction | Default Azure mount `/mnt` (`/dev/disk/azure/resource`). Used for rebuildable caches and scratch only. |
+| OS disk | Managed Premium SSD (LRS), 1024 GiB (`P30`, 5,000 IOPS / 200 MB/s) | Deleted/recreated with VM; survives `Deallocate` (unlike Ephemeral OS disk, which would be wiped on deallocate) | `/` — OS, installed packages, drivers, system config. Preserved across deallocate/start cycles. |
+| `/home` data disk | Managed **Premium SSD v2 (LRS), 512 GiB** (22,800 IOPS / 540 MB/s) | `create_option = "Empty"` (first format only), `lifecycle { prevent_destroy = true }`, attachment `saved-plan no-delete guard`, `lun = 0`, `caching = "None"` | Mounted at **`/home`** as `ext4`. Holds user home, repos, `.git` remotes/config, dev toolchains, dotfiles, and pairing state. Billed while stopped. |
+| Local temp disk | VM-local NVMe (768 GiB on `NV12ads_V710_v5`) | Ephemeral — wiped on deallocate/stop/reallocate/eviction | Mounted at `/mnt/scratch` (`/dev/disk/azure/resource/part1`). Used for rebuildable caches and scratch only. |
 
 ### 4.3 `/home` mount algorithm (runs before graphical login)
 

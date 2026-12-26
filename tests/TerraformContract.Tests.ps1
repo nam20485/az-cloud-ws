@@ -73,6 +73,11 @@ Describe 'Terraform production contract' {
         Get-TerraformText 'outputs.tf' | Should -Match 'output "baseline_image_version_id"'
     }
 
+    It 'pins the fallback marketplace image to the verified probe version' {
+        Get-TerraformText 'compute.tf' | Should -Match 'version\s*=\s*"26\.04\.202612130"'
+        Get-TerraformText 'compute.tf' | Should -Not -Match 'version\s*=\s*"latest"'
+    }
+
     It 'captures OS and home snapshots from independent managed disks' {
         $content = Get-TerraformText 'recovery.tf'
         $content | Should -Match 'resource "azurerm_snapshot" "os_baseline"'

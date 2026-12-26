@@ -83,6 +83,9 @@ function Connect-CloudWorkstation {
 }
 
 function Update-CloudWorkstationAccess {
+    # Applies a runtime NSG override only; local.auto.tfvars stays the source of
+    # truth, so the next reprovision re-applies the tfvars CIDR. Re-run this after
+    # reprovisioning if the operator IP changed.
     [CmdletBinding()]
     param()
     $publicIp = (Invoke-RestMethod -Uri 'https://api.ipify.org').Trim()

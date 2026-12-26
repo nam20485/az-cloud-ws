@@ -46,7 +46,7 @@ Run from the repository root:
 | Reprovision | `pwsh ./scripts/ws.ps1 reprovision` | Creates a saved Terraform plan that forces VM replacement, refuses any `/home` deletion, then applies the plan. |
 | Open SSH | `pwsh ./scripts/ws.ps1 connect` | Opens an SSH session to the workstation. |
 | Open Web UI tunnel | `pwsh ./scripts/ws.ps1 connect -Tunnel` | Forwards `127.0.0.1:47990` over SSH; the UI is not exposed publicly. |
-| Refresh source IP access | `pwsh ./scripts/ws.ps1 update-access` | Restricts SSH and Moonlight ingress to the operator's current public IPv4 `/32`. |
+| Refresh source IP access | `pwsh ./scripts/ws.ps1 update-access` | Restricts SSH and Moonlight ingress to the operator's current public IPv4 `/32`. This is a runtime override; the next `reprovision` re-applies the `local.auto.tfvars` CIDR, so re-run it after reprovisioning if your IP changed. |
 | Run guest health checks | `pwsh ./scripts/ws.ps1 probe` | Runs the delivered PowerShell status script over SSH. |
 
 Cloud-init also delivers `Submit-HermesPin.ps1` and `Enable-HermesDirectInternet.ps1` for scriptable pairing. Pairing state remains on the persistent `/home` disk.
