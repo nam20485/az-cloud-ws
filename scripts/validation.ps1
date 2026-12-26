@@ -18,10 +18,16 @@ try {
     $pesterConfiguration.Run.Path = 'tests'
     $pesterConfiguration.Run.PassThru = $true
     $pesterConfiguration.CodeCoverage.Enabled = $true
+    # Private/*.ps1 are thin azmcp/terraform/ssh I/O adapters mocked at the boundary
+    # per project convention, so coverage measures the module's testable logic.
     $pesterConfiguration.CodeCoverage.Path = 'src/AzCloudWs/*.ps*1'
     $pesterResult = Invoke-Pester -Configuration $pesterConfiguration
     if ($pesterResult.FailedCount -gt 0) {
         throw "Pester failed with $($pesterResult.FailedCount) failed tests"
+    }
+    $coveragePercent = $pesterResult.CodeCoverage.CoveragePercent
+    if ($coveragePercent -lt 85) {
+        throw "Code coverage $coveragePercent% is below the required 85%"
     }
     git diff --check
     if ($LASTEXITCODE -ne 0) {

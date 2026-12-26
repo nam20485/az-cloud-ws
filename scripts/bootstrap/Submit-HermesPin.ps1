@@ -23,17 +23,19 @@ $loginBody = @{ username = 'admin'; password = $password } | ConvertTo-Json
 Invoke-RestMethod -Uri 'https://127.0.0.1:47990/api/login' -Method Post -Body $loginBody -ContentType 'application/json' -WebSession $session -SkipCertificateCheck | Out-Null
 Write-Output 'Admin session established.'
 
-$pinFile = '/tmp/hermes-probe-pin.txt'
-Remove-Item -Force -ErrorAction SilentlyContinue $pinFile
-for ($attempt = 0; $attempt -lt 300; $attempt++) {
-    if (Test-Path $pinFile) {
-        $submittedPin = (Get-Content -Raw $pinFile).Trim()
-        if ($submittedPin) {
-            $Pin = $submittedPin
-            break
+if (-not $Pin) {
+    $pinFile = '/tmp/hermes-probe-pin.txt'
+    Remove-Item -Force -ErrorAction SilentlyContinue $pinFile
+    for ($attempt = 0; $attempt -lt 300; $attempt++) {
+        if (Test-Path $pinFile) {
+            $submittedPin = (Get-Content -Raw $pinFile).Trim()
+            if ($submittedPin) {
+                $Pin = $submittedPin
+                break
+            }
         }
+        Start-Sleep -Seconds 1
     }
-    Start-Sleep -Seconds 1
 }
 if (-not $Pin) {
     throw 'Timed out waiting for a new Moonlight PIN'

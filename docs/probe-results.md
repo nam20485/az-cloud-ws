@@ -89,6 +89,6 @@ The independent reviewer model was unavailable, so a separate self-review was pe
 - `Get-CloudWorkstationStatus.ps1` now fails on `llvmpipe`/`softpipe`/`swrast` software rendering, a non-AMD renderer, a non-`radeonsi` VAAPI driver, or missing HEVC Main10 support.
 - Baseline capture is gated by `enable_baseline_capture` (default `false`) so a fresh deployment does not capture before validation. Terraform `moved` blocks preserve the already-created production baselines when the flag is enabled.
 
-Each fix had a failing contract test before implementation. The final gate passes **40/40 tests** with **96.1% coverage of 77 PowerShell commands**, and Terraform formatting/validation are green. The refreshed recovery plan still shows VM/attachment replacement plus create-only rollback disks, with active `/home`, both snapshots, and the gallery image unchanged.
+Each fix had a failing contract test before implementation. The final gate passes **46/46 tests** with **96.67% coverage of 90 PowerShell commands**, and Terraform formatting/validation are green. The refreshed recovery plan still shows VM/attachment replacement plus create-only rollback disks, with active `/home`, both snapshots, and the gallery image unchanged.
 
 `azurerm` 4.81.0 has no `delete_on_termination` argument on `azurerm_virtual_machine_data_disk_attachment`. The implemented protection is the independent persistent `/home` disk, `prevent_destroy = true`, and the saved-plan no-delete guard; live VM replacement and deallocate/start verification preserved the disk and its data.

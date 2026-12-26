@@ -163,6 +163,8 @@ Describe 'AzCloudWs lifecycle' {
         $content | Should -Match 'terraform'
         $content | Should -Match 'Invoke-Pester'
         $content | Should -Match 'CodeCoverage'
+        $content | Should -Match 'CoveragePercent'
+        $content | Should -Match '85'
         $content | Should -Match 'git diff --check'
     }
 }

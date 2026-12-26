@@ -68,6 +68,11 @@ variable "baseline_image_version_id" {
 variable "enable_rollback_disks" {
   type    = bool
   default = false
+
+  validation {
+    condition     = !var.enable_rollback_disks || var.enable_baseline_capture
+    error_message = "enable_rollback_disks requires enable_baseline_capture = true."
+  }
 }
 
 variable "azure_subscription_id" {

@@ -10,7 +10,7 @@ Provision and operate a single-user Azure Spot GPU development workstation. The 
 - The final continuous-motion 2560×2160@60 HEVC Main10 HDR stream measured 60.00 incoming/decode FPS and 59.89 render FPS with zero-copy GPU capture and AMD hardware decode. Pairing and `/home` survived reprovisioning and deallocate/start verification.
 - Baseline resources are `ws-os-baseline-v1`, `ws-home-baseline-v1`, and Compute Gallery image `wsprod_recovery/ubuntu26-v710-v1` version `1.0.0`. The `/home` snapshot is incremental and reached 100% background copy.
 - Keep the VM, both active disks, both snapshots, and the gallery image unless the owner explicitly authorizes a lifecycle change. Optional rollback disks are disabled by default and create new disks when enabled.
-- Validation passes 40/40 Pester tests with 96.1% coverage of 77 PowerShell commands. Measured evidence is in `docs/probe-results.md`.
+- Validation passes 46/46 Pester tests with 96.67% coverage of 90 PowerShell commands. Measured evidence is in `docs/probe-results.md`.
 
 ## Conventions and Hard Rules
 

@@ -12,7 +12,7 @@ A single-user Azure Spot development workstation running **Ubuntu 26.04 + KDE Pl
 - Local NVMe: disposable `/mnt/scratch` only; it is excluded from recovery images.
 - Final cloud-init completed with `errors: []`. AMD KWin composition, zero-copy Hermes-KMS capture, and VAAPI HEVC encoding were verified.
 - `/home` contents, Moonlight pairing, and the `Desktop` app survived reprovisioning and a deallocate/start cycle.
-- Validation: **40/40 Pester tests passed**, with **96.1% coverage of 77 PowerShell commands**, plus Terraform formatting and validation.
+- Validation: **46/46 Pester tests passed**, with **96.67% coverage of 90 PowerShell commands**, plus Terraform formatting and validation.
 
 Detailed evidence is in [`docs/probe-results.md`](docs/probe-results.md).
 

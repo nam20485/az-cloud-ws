@@ -123,6 +123,25 @@ Describe 'Cloud workstation bootstrap' {
     It 'aborts bootstrap when a critical native command fails' {
         $script:Bootstrap | Should -Match 'Assert-NativeExit'
         $script:Bootstrap | Should -Match '\$LASTEXITCODE'
+        $script:Bootstrap | Should -Match "Assert-NativeExit 'enable hermes'"
+        $script:Bootstrap | Should -Match "Assert-NativeExit 'enable-linger'"
+        $script:Bootstrap | Should -Match 'is-enabled hermes'
+    }
+
+    It 'formats disks only when blkid reports no filesystem and aborts on probe errors' {
+        $script:Bootstrap | Should -Match '-notin 0, 2'
+        $script:Bootstrap | Should -Match 'refusing to format'
+    }
+
+    It 'skips already-mounted filesystems using the mountpoint exit code' {
+        $script:Bootstrap | Should -Match 'mountpoint -q /home'
+        $script:Bootstrap | Should -Match 'mountpoint -q /mnt/scratch'
+        $script:Bootstrap | Should -Not -Match 'if \(-not \(mountpoint'
+    }
+
+    It 'uses a supplied PIN without waiting on the pin file' {
+        $content = Get-RepoText 'scripts/bootstrap/Submit-HermesPin.ps1'
+        $content | Should -Match '(?s)if \(-not \$Pin\) \{.*?hermes-probe-pin\.txt'
     }
 
     It 'reports renderer, VAAPI, seat brokers, and listeners for acceptance' {

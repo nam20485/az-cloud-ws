@@ -1,6 +1,6 @@
 # Handoff Prompt for New Session
 
-Open `~/src/github/nam20485/az-cloud-ws/` in VS Code and point the agent at this file. The production implementation is on branch `amd-v710-production` in `/tmp/az-cloud-ws-amd-v710`; all changes remain uncommitted under the owner's no-commit rule.
+Open `~/src/github/nam20485/az-cloud-ws/` in VS Code and point the agent at this file. The production implementation is on branch `amd-v710-production` in `/tmp/az-cloud-ws-amd-v710`; changes are committed on the branch and pushed to origin (PR #1).
 
 ---
 
@@ -81,6 +81,6 @@ pwsh -NoProfile -File scripts/validation.ps1
 git diff --check
 ```
 
-Latest result: **40/40 tests passed**, **96.1% coverage of 77 PowerShell commands**, with Terraform formatting and validation green. Remove the generated `coverage.xml` after validation if it is not needed for inspection.
+Latest result: **46/46 tests passed**, **96.67% coverage of 90 PowerShell commands**, with Terraform formatting and validation green. Remove the generated `coverage.xml` after validation if it is not needed for inspection.
 
 No production implementation phase remains open. Optional follow-up work includes scheduled snapshots or Azure Backup, each requiring a new owner-approved change. Keep the production VM, both active disks, both snapshots, and the gallery image unless the owner explicitly authorizes a different lifecycle action.

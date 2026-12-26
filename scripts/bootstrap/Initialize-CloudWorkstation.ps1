@@ -114,6 +114,7 @@ ConditionPathExists=/usr/sbin/seatd
 '@ | Set-Content -LiteralPath '/tmp/amd-v710-seatd-path.conf'
 New-Item -ItemType Directory -Force -Path '/etc/systemd/system/hermes-kms-seatd@.service.d' | Out-Null
 sudo -n cp /tmp/amd-v710-seatd-path.conf '/etc/systemd/system/hermes-kms-seatd@.service.d/seatd-path.conf'
+Assert-NativeExit 'seatd drop-in'
 
 @'
 ACTION=="add|change", SUBSYSTEM=="drm", KERNEL=="renderD*", ATTRS{vendor}=="0x1002", ATTRS{device}=="0x7461", SYMLINK+="amd-v710-render"
@@ -122,6 +123,7 @@ ACTION=="add|change", SUBSYSTEM=="drm", KERNEL=="renderD*", ATTRS{vendor}=="0x10
 sudo -n usermod -aG input,video,render $adminUser
 Assert-NativeExit 'usermod render groups'
 sudo -n loginctl enable-linger $adminUser
+Assert-NativeExit 'enable-linger'
 sudo -n /usr/lib/hermes-kms/hermes-kms-setup configure --user $adminUid
 Assert-NativeExit 'hermes-kms-setup configure'
 @'
@@ -146,6 +148,10 @@ if (Test-Path $cloudAuthorizedKeysPath) {
 $homeDevice = '/dev/disk/azure/scsi1/lun0'
 if (Test-Path $homeDevice) {
     $homeFileSystem = sudo -n blkid -o value -s TYPE $homeDevice
+    $homeBlkidExit = $LASTEXITCODE
+    if ($homeBlkidExit -notin 0, 2) {
+        throw "blkid could not probe $homeDevice (exit $homeBlkidExit); refusing to format"
+    }
     if ([string]::IsNullOrWhiteSpace($homeFileSystem)) {
         sudo -n mkfs.ext4 -F $homeDevice
         Assert-NativeExit 'mkfs.ext4 home'
@@ -162,7 +168,8 @@ if (Test-Path $homeDevice) {
     if (-not (Select-String -LiteralPath '/etc/fstab' -SimpleMatch $homeEntry -Quiet)) {
         Add-Content -LiteralPath '/etc/fstab' -Value $homeEntry
     }
-    if (-not (mountpoint -q /home)) {
+    mountpoint -q /home
+    if ($LASTEXITCODE -ne 0) {
         sudo -n mount /home
         Assert-NativeExit 'mount /home'
     }
@@ -185,6 +192,10 @@ if ($cloudAuthorizedKeys.Count -gt 0) {
 $scratchDevice = '/dev/disk/azure/resource/part1'
 if (Test-Path $scratchDevice) {
     $scratchFileSystem = sudo -n blkid -o value -s TYPE $scratchDevice
+    $scratchBlkidExit = $LASTEXITCODE
+    if ($scratchBlkidExit -notin 0, 2) {
+        throw "blkid could not probe $scratchDevice (exit $scratchBlkidExit); refusing to format"
+    }
     if ([string]::IsNullOrWhiteSpace($scratchFileSystem)) {
         sudo -n mkfs.ext4 -F $scratchDevice
         Assert-NativeExit 'mkfs.ext4 scratch'
@@ -194,7 +205,8 @@ if (Test-Path $scratchDevice) {
     if (-not (Select-String -LiteralPath '/etc/fstab' -SimpleMatch $scratchEntry -Quiet)) {
         Add-Content -LiteralPath '/etc/fstab' -Value $scratchEntry
     }
-    if (-not (mountpoint -q /mnt/scratch)) {
+    mountpoint -q /mnt/scratch
+    if ($LASTEXITCODE -ne 0) {
         sudo -n mount /mnt/scratch
         Assert-NativeExit 'mount /mnt/scratch'
     }
@@ -263,9 +275,17 @@ min_log_level = info
 '@ | Set-Content -LiteralPath "$hermesConfigDirectory/apps.json"
 
 sudo -n chown -R "${adminUser}:${adminUser}" "$adminHome/.config"
+Assert-NativeExit 'chown config'
 sudo -u $adminUser env XDG_RUNTIME_DIR=$runtimeDir systemctl --user daemon-reload
+Assert-NativeExit 'user daemon-reload'
 sudo -u $adminUser env XDG_RUNTIME_DIR=$runtimeDir systemctl --user enable hermes
+Assert-NativeExit 'enable hermes'
 sudo -n systemctl daemon-reload
+Assert-NativeExit 'daemon-reload'
+$hermesEnabled = sudo -u $adminUser env XDG_RUNTIME_DIR=$runtimeDir systemctl --user is-enabled hermes
+if ($hermesEnabled -notmatch 'enabled') {
+    throw 'Hermes user service is not enabled after bootstrap'
+}
 
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $bootstrapSentinel) | Out-Null
 @'

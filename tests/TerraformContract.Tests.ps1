@@ -46,6 +46,7 @@ Describe 'Terraform production contract' {
         $content = Get-TerraformText 'network.tf'
         $content | Should -Not -Match 'destination_port_range\s*=\s*"47990"'
         $content | Should -Not -Match '0\.0\.0\.0/0'
+        $content | Should -Match '48010'
         Get-TerraformText 'variables.tf' | Should -Match 'cidrnetmask\(cidr\)\s*==\s*"255\.255\.255\.255"'
     }
 
@@ -133,5 +134,6 @@ Describe 'Terraform production contract' {
         $content | Should -Match 'create_option\s*=\s*"Copy"'
         $content | Should -Match 'source_resource_id\s*=\s*azurerm_snapshot\.os_baseline\[0\]\.id'
         $content | Should -Match 'source_resource_id\s*=\s*azurerm_snapshot\.home_baseline\[0\]\.id'
+        Get-TerraformText 'variables.tf' | Should -Match 'enable_rollback_disks requires enable_baseline_capture'
     }
 }

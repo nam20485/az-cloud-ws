@@ -59,7 +59,7 @@ resource "azurerm_network_security_group" "ws" {
     access                     = "Allow"
     protocol                   = "Udp"
     source_port_range          = "*"
-    destination_port_range     = "47998-48002"
+    destination_port_ranges    = ["47998-48002", "48010"]
     source_address_prefixes    = var.allowed_source_cidrs
     destination_address_prefix = "*"
   }
