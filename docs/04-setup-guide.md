@@ -305,7 +305,7 @@ Notes on the reference snippet:
 
 When cloud-init / Phase 1 bootstrap runs, it performs these exact verified steps on Ubuntu 24.04:
 
-0. **PowerShell runtime (`pwsh`)**: downloads `https://github.com/PowerShell/PowerShell/releases/download/v7.7.1/powershell-7.7.1-linux-x64.tar.gz` (expected size `76891659` bytes, SHA-256 `a65a8c81e51dbc4d4f492c737b0a0c635444107748bfb470b04819932dde79eb`), extracts to `/opt/microsoft/powershell/7.7.1`, installs `libicu74`, and links `/usr/bin/pwsh`.
+0. **PowerShell runtime (`pwsh`)**: downloads `https://github.com/PowerShell/PowerShell/releases/download/v7.7.1/powershell-7.7.1-linux-x64.tar.gz` (expected size `76891659` bytes, SHA-256 `a65a8c81e51dbc4d4f492c737b0a0c635444107748bfb470b04819932dde79eb`), extracts to `/opt/microsoft/powershell/7.7.1`, installs `libicu78`, and links `/usr/bin/pwsh`.
 
 1. **Secure Boot + kernel headers**: confirms Secure Boot disabled; `apt-get install -y build-essential dkms linux-headers-$(uname -r) linux-headers-azure`.
 2. **GRID driver (pinned)**:

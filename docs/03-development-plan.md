@@ -14,9 +14,59 @@
 5. Validation gate script (`scripts/validation.ps1`) running Pester coverage + Terraform `fmt`/`validate` + basic markdown/shell checks.
 6. Filled `docs/probe-results.md` recording measured Phase-0 probe facts from real logs (not assumed values) and updating `01-design.md` / `04-setup-guide.md` with the verified connector name and HDR outcome.
 
+### Approved production decisions (2026-12-25)
+
+The production target is eastus `Standard_NV12ads_V710_v5` with Ubuntu 26.04, Hermes 0.8.1 / Hermes-KMS 0.5.0, and the exact AMD/KWin configuration that passed full-desktop HDR. Persistent storage is **1 TiB Premium SSD P30 OS** (5,000 IOPS / 200 MB/s, $135.17/month) plus **512 GiB Premium SSD v2 `/home`** (22,800 IOPS / 540 MB/s, $158.95/month). Premium SSD v2 is not valid for the VM boot disk. Local NVMe is disposable `/mnt/scratch` only; ephemeral OS is rejected because stop-deallocate is unsupported. The full approved specification is [`docs/superpowers/specs/2026-12-25-amd-v710-production-design.md`](superpowers/specs/2026-12-25-amd-v710-production-design.md).
+
+The earlier A10/westus3/Sunshine implementation direction is superseded. Probe findings are inputs to this implementation, not further prerequisites.
+
+Provisioning, reprovisioning, and pairing are noninteractive: saved plans and the baseline image rebuild the VM while `/home` preserves pairing state. Automated helpers generate ephemeral Hermes admin credentials in memory for API pairing, with no manual Web UI step.
+
+After the first validated deployment, capture managed-disk snapshots of both disks and publish the OS snapshot as Compute Gallery image version `ubuntu26-v710-v1`. Reprovisioning uses that image with the existing `/home` disk; rollback restores to new disks instead of overwriting active data.
+
 ### Completed probe exclusion (2026-12-24)
 
 The disposable GCP `g2-standard-12` / NVIDIA L4 Windows Server 2022 probe verified that an OMEN DisplayPort EDID override enables 3840×2160 and that Parsec can stream 10-bit HEVC using AMD software decoding. It did **not** satisfy HDR: Windows `DisplayConfigGetDeviceInfo` returned `advancedColorSupported = false`, and Parsec's current documentation explicitly says it does not support HDR. The VM is stopped with its disk preserved. Do not repeat the Windows Server 2022 + Parsec HDR probe; evaluate Linux EVDI + KDE + Sunshine or a different Windows/OS + Sunshine path instead.
+
+### GCP L4/Hermes probe result (2026-12-24)
+
+**Status: partial; Phase 0 remains open.** The following were measured against the real GCP VM and local Moonlight client:
+
+- Pairing and Direct Internet access work. One system-managed Hermes instance and the expected listeners are healthy. The duplicate user-level service is disabled.
+- `Virtual-1` reaches 3840×2160@60 with HDR/WCG. A usable KDE desktop streams with HEVC 10-bit HDR, Rec.2020 + SMPTE ST 2084 PQ, about 43 ms network latency, 0% drops, and no DMA-BUF/OpenGL import errors.
+- The first 4K60 HEVC Main10 SDR stream also passed, establishing the fallback path.
+- Full T3 acceptance fails because capture remains **AR24 CPU copy**. The measured slow path was about **13.5 FPS** and **40 ms host processing per frame**. A sustained 60 FPS, 10-bit GPU-captured stream is not proven.
+
+Probe configuration now present on the stopped VM:
+
+- Hermes system unit: `QT_QPA_PLATFORM=wayland`, `XDG_CURRENT_DESKTOP=KDE`, `XDG_SESSION_DESKTOP=KDE`.
+- `Desktop` forces its virtual display. The desktop user's `.config` ownership is corrected.
+- Official `hermes-kms-compositor_0.5.0-1_amd64.deb`, verified against the release `SHA256SUMS` (`ed43645f69e192606c25be0f11b003bc80a6c8c8d13534756a47037df5c0e399`), plus `~/.config/hermes-kms/kwin-session` containing `enabled`.
+- Official `hermes-kms-seatd_0.5.0-1_all.deb`, verified against the release `SHA256SUMS` (`1e2a03c176b940e115db318a464894cabad70a24b6781f4fb2560e13cdb7859c`). Verify direct read/write access to `/dev/dri/renderD128`; the seat helper can reset its ACL mask to read-only at boot.
+
+Before Phases 1–3, resume with owner-approved compute and investigate compositor pairing on KWin 6.6.7. Verify the 10-bit framebuffer format (**AR30/AB30/XR30**) and sustained 60 FPS with a usable desktop. Do not count codec negotiation alone as T3 completion.
+
+### Punktfunk follow-up result (2026-12-25)
+
+Punktfunk 0.49.0 with `punktfunk-gamescope` `3.17.0.pfhdr45-1` proves the **dedicated game** branch: 3840×2160@60 HEVC Main10, zero-copy P010 BT.2020/PQ, 60.006 host FPS with zero drops/repeats in the 30-second recording, and 60.00 decode / 59.96 render FPS over the full client session. This test is complete and should not be repeated as a substitute for desktop acceptance.
+
+The KWin `Desktop` branch negotiated 8-bit SDR, so Phase 0 remains open. The next probe must demonstrate a usable full desktop with 10-bit GPU capture at sustained 60 FPS. Punktfunk's successful capture was P010, not the previously assumed packed AR30/AB30/XR30 formats; record the actual format when evaluating later paths.
+
+### Hermes SDR fallback result (2026-12-25)
+
+A 2560×2160@60 SDR fallback test failed with **13.56 incoming/decode/render FPS** over 2 minutes 13 seconds and **AR24 CPU-copy capture**. Average host processing was 22.4 ms, with 0.00% network/jitter loss and 73 ms average network latency.
+
+The owner requires GPU rendering/capture and rejects 13–18 FPS. Do not spend further probe cycles on reduced-resolution Hermes variants on this L4 configuration. Future candidates must demonstrate their GPU capture architecture before a client launch, then sustain 60 FPS on a usable desktop.
+
+### AMD V710 / Hermes result (2026-12-25)
+
+The eastus AMD V710 probe reached 2560×2160@60 SDR with host-confirmed zero-copy DMA-BUF capture and `hevc_vaapi`, plus 8-bit HEVC Main/NV12 encoding. It nevertheless failed acceptance with **13.56 incoming/decode/render FPS** over 2 minutes 28 seconds, 5.9 ms host processing, 0.66 ms decode, 0.00% network/jitter loss, and 68 ms average network latency. The exact host frame-pacing cause remains unproven.
+
+The VM was deallocated after testing and had no persistent `/home` disk. Do not repeat this configuration without new evidence addressing host-side frame delivery.
+
+A follow-up renderer-only probe passed: KWin used only connected `Virtual-1` as primary and Wayland EGL reported **AMD Radeon PRO V710**, with no software-fallback messages after a KWin restart. The working configuration uses `initial_enabled=1`, a udev `/dev/amd-v710-render` alias, `KWIN_RENDER_NODES=/dev/amd-v710-render`, and `KWIN_DRM_DEVICES=/dev/amd-v710-render:/dev/dri/by-path/platform-hermes-kms.0-card`. Hermes was masked for the check, then unmasked and left enabled but inactive.
+
+The subsequent SDR stream measured **59.71 incoming/decode FPS and 59.70 render FPS** with 0.00% network loss. HEVC Main10 HDR measured **59.69 incoming/decode FPS and 59.60 render FPS**, with 0.00% network loss and 0.14% jitter loss. Live HDR overlay showed **60.36 FPS**. The production display gate passed; the approved specification is `docs/superpowers/specs/2026-12-25-amd-v710-production-design.md`.
 
 ---
 
@@ -183,7 +233,7 @@ Tasks:
 1. Author `infra/terraform/` (versions.tf, main.tf, compute.tf, storage.tf, variables.tf, outputs.tf, terraform.tfvars.example):
    - Pin `azurerm` provider exact version `version = "= 4.81.0"` in `versions.tf` and keep generated `.terraform.lock.hcl` (do not gitignore `.terraform.lock.hcl`).
    - `azurerm_managed_disk.home` with `lifecycle { prevent_destroy = true }`, 256 GiB Premium_LRS (`P15` tier), `tags`.
-   - Attachment `lun = 0`, `delete_on_termination = false`, `caching = "None"`.
+   - Attachment `lun = 0`, `saved-plan no-delete guard`, `caching = "None"`.
    - VM `priority = "Spot"`, `eviction_policy`, `max_bid_price = -1`, `secure_boot_enabled = false`, `vtpm_enabled = false`, `image_version` variable (default resolved pinned version recorded from Phase 0).
    - `custom_data = base64encode(templatefile(...))` rendering non-secret parameters (`admin_username`, `vm_sku`, `hdr_mode`, `display_mode`, `connector_name`, `edid_sha256`, URLs/SHA-256s for pinned GRID & Sunshine).
 2. `cloud-config.yaml.tftpl`:
@@ -237,7 +287,7 @@ Acceptance criteria (Phase 2):
 Tasks:
 1. Scheduled Events listener systemd unit on VM (optional toggle, default enabled): small timer/service polling IMDS Scheduled Events (`api-version=2020-07-01`, `Metadata: true` header) for `Preempt` and writing `/var/log/ws-scheduled-events.log` + running `sync`. Must not auto-acknowledge events prematurely (acknowledging without finishing work lets Azure cut short the 30s window — per Microsoft docs warning).
 2. `az vm simulate-eviction` test run against durable VM **at an agreed time with user** (never mid-session):
-   - Verify `eviction_policy = Deallocate` results in `VM deallocated` state, `/home` disk still attached (`delete_on_termination` respected / attachment intact), `ws.ps1 up` restarts cleanly.
+   - Verify `eviction_policy = Deallocate` results in `VM deallocated` state, `/home` disk still attached (attachment intact / saved-plan no-delete guard respected), `ws.ps1 up` restarts cleanly.
    - Document behavior difference if `eviction_policy = "Delete"` is ever enabled: VM and OS disk gone, `ws.ps1 status` reports absent, `ws.ps1 up` runs full `reprovision` path reattaching `/home`.
 3. Add `scripts/validation.ps1` with `-Step` parameter:
    - `Unit`: Pester 5 run with code coverage on `src/AzCloudWs`, enforce coverage ≥ 85% (script computes percentage from Pester `CodeCoverage` summary or CoverageGutters/PSCodeCovJson — Pester 5 `CodeCoverage` output object `NumberOfCommandsAnalyzed`/`NumberOfCommandsExecuted` — compute ratio and throw if `< 85`).
@@ -298,7 +348,7 @@ Pester 5 rules to enforce in every test file:
 
 | Implementation risk | Handling in plan |
 |---|---|
-| `pwsh` availability inside cloud-init early boot | Use pinned PowerShell `7.7.1` tarball `powershell-7.7.1-linux-x64.tar.gz` (SHA-256 `a65a8c81e51dbc4d4f492c737b0a0c635444107748bfb470b04819932dde79eb`) extracted to `/opt/microsoft/powershell/7.7.1` with `/usr/bin/pwsh` symlink and `libicu74` installed via apt, verified with `/usr/bin/pwsh -NoProfile -Command '$PSVersionTable.PSVersion'`. Avoid `apt install powershell` repo registration race with cloud-init's built-in `packages` module and `apt` lock contention. |
+| `pwsh` availability inside cloud-init early boot | Use pinned PowerShell `7.7.1` tarball `powershell-7.7.1-linux-x64.tar.gz` (SHA-256 `a65a8c81e51dbc4d4f492c737b0a0c635444107748bfb470b04819932dde79eb`) extracted to `/opt/microsoft/powershell/7.7.1` with `/usr/bin/pwsh` symlink and `libicu78` installed via apt, verified with `/usr/bin/pwsh -NoProfile -Command '$PSVersionTable.PSVersion'`. Avoid `apt install powershell` repo registration race with cloud-init's built-in `packages` module and `apt` lock contention. |
 | `apt` lock contention during driver/DKMS/KDE install | All package operations run sequentially inside one orchestrated PowerShell script (not scattered across cloud-init `packages` + `runcmd` in parallel); script waits for `dpkg --configure -a` / apt locks before starting and disables auto-reboot of `unattended-upgrades` during install window. |
 | `sudo -u user systemctl --user` failing when user session bus not yet started | Use `machinectl shell <user>@` or run with explicit `XDG_RUNTIME_DIR=/run/user/<uid>` after `loginctl enable-linger` (lingering starts user manager immediately at boot), and assert `systemctl --user is-enabled` output rather than trusting exit code alone. Also SDDM autologin starts a user session at every boot. |
 | Cloud-init module ordering with SDDM autologin | Enable `sddm.service` only at the end of bootstrap (or keep masked until `/home` verified and then unmask/enable); first graphical login therefore only happens after `/home` is mounted. |

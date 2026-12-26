@@ -20,15 +20,15 @@ flowchart LR
         CLI --> AZCLI["Azure CLI (az)"]
     end
 
-    subgraph Azure["Azure — subscription (credits), primary region westus3 (Phoenix)"]
+    subgraph Azure["Azure — subscription (credits), primary region eastus"]
         subgraph RG["Resource group rg-az-cloud-ws"]
             NSG["NSG: source IP allowlist only<br/>TCP 22, 47984/47989/48010<br/>UDP 47998-48000/48002/48010<br/>(47990 blocked externally)"]
             PIP["Standard Static Public IP"]
             VNET["VNet + Subnet"]
-            VM["Spot Linux VM<br/>Standard_NV12ads_A10_v5<br/>Secure Boot off / vTPM off<br/>eviction_policy=Deallocate<br/>max_bid_price=-1"]
-            OSD["Managed OS disk<br/>Premium LRS 128 GiB<br/>deleted with VM"]
-            TMP["Local temp disk<br/>360 GiB (ephemeral)<br/>/mnt (caches/scratch)"]
-            HOME["Managed /home disk<br/>Premium LRS 256 GiB (P15)<br/>prevent_destroy=true<br/>delete_on_termination=false"]
+            VM["Spot Linux VM<br/>Standard_NV12ads_V710_v5<br/>Secure Boot off / vTPM off<br/>eviction_policy=Deallocate<br/>max_bid_price=-1"]
+            OSD["Premium SSD P30 OS disk<br/>1 TiB, 5,000 IOPS / 200 MB/s<br/>persistent managed disk"]
+            TMP["Local NVMe 768 GiB<br/>/mnt/scratch (disposable caches only)"]
+            HOME["Premium SSD v2 /home disk<br/>512 GiB, 22,800 IOPS / 540 MB/s<br/>prevent_destroy=true<br/>no-delete plan guard"]
         end
         NSG --> PIP
         PIP --> VM
@@ -64,7 +64,7 @@ Resource names derive from a short `name_prefix` default `"ws"` and `environment
 | `azurerm_network_interface_security_group_association.nsga` | NIC ↔ NSG | — |
 | `azurerm_managed_disk.home` | `create_option = "Empty"`, `storage_account_type = "Premium_LRS"`, `disk_size_gb = 256`, `tier = "P15"` (explicit tier for 256 GiB Premium SSD; matches `westus3` P15 price $34.56/mo) | **`lifecycle { prevent_destroy = true }`**. Never passed to `terraform destroy` in CLI workflows. |
 | `azurerm_linux_virtual_machine.vm` | `size = var.vm_size`, `priority = "Spot"`, `eviction_policy = var.eviction_policy` (`Deallocate`), `max_bid_price = -1`, `secure_boot_enabled = false`, `vtpm_enabled = false`, `disable_password_authentication = true`, `admin_ssh_key`, `os_disk` 128 GiB Premium_LRS (`caching = "ReadWrite"`), `source_image_reference` Canonical 24.04 `server`, `custom_data = base64encode(templatefile(...))` | **`custom_data` changes force VM replacement** in Azure provider — intentional rebuild path (`reprovision`), while `ws.ps1 down`/`up` use `az vm deallocate`/`start` to avoid Terraform replacement. |
-| `azurerm_virtual_machine_data_disk_attachment.home` | `managed_disk_id = azurerm_managed_disk.home.id`, `virtual_machine_id = azurerm_linux_virtual_machine.vm.id`, `lun = 0`, `caching = "None"`, **`delete_on_termination = false`** | Survives VM deletion/replacement. Cloud-init mounts it only *after* attachment completes. |
+| `azurerm_virtual_machine_data_disk_attachment.home` | `managed_disk_id = azurerm_managed_disk.home.id`, `virtual_machine_id = azurerm_linux_virtual_machine.vm.id`, `lun = 0`, `caching = "None"`, **saved-plan no-delete guard** | Survives VM deletion/replacement. Cloud-init mounts it only *after* attachment completes. |
 
 **Terraform `depends_on` ordering detail:** `azurerm_linux_virtual_machine.vm` must reference or `depends_on` `azurerm_network_interface_security_group_association.nsga` only if you require NSG rules active before VM boots (optional). The `/home` attachment depends on both VM and disk. Cloud-init runs asynchronously after VM reaches provisioning state `Succeeded` — therefore `ws.ps1 up` and `Connect-CloudWorkstation` **poll SSH + a bootstrap readiness sentinel** (`/var/lib/ws/bootstrap-complete`) rather than assuming SSH availability means KDE/Sunshine are ready.
 
@@ -82,7 +82,7 @@ Resource names derive from a short `name_prefix` default `"ws"` and `environment
    - Operator CIDR computed (`Invoke-RestMethod -Uri https://api.ipify.org` fallback manual entry, normalized to `/32` IPv4) or explicit `-AllowedCidr`.
 2. **Terraform apply**: creates RG, network, NSG, public IP, NIC, `/home` managed disk, Spot VM (`custom_data` rendered from `infra/cloud-init/cloud-config.yaml.tftpl`), and `/home` attachment. Terraform writes state locally and outputs public IP, private IP, VM name, disk ID.
 3. **Cloud-init phases** on first boot (Ubuntu `cloud-init` executes `cloud_final_modules` before `cloud-init.target` finishes and before normal graphical session startup on first boot — SDDM is **not enabled** until bootstrap finishes to prevent login-before-mount):
-   - Minimal shell pre-step downloads the pinned PowerShell **`7.7.1`** tarball (`powershell-7.7.1-linux-x64.tar.gz`, SHA-256 `a65a8c81e51dbc4d4f492c737b0a0c635444107748bfb470b04819932dde79eb`, 76,891,659 bytes), extracts it to `/opt/microsoft/powershell/7.7.1`, installs `libicu74` via `apt`, symlinks `/usr/bin/pwsh`, and invokes `pwsh -NoProfile -File` for all subsequent guest bootstrap scripts.
+   - Minimal shell pre-step downloads the pinned PowerShell **`7.7.1`** tarball (`powershell-7.7.1-linux-x64.tar.gz`, SHA-256 `a65a8c81e51dbc4d4f492c737b0a0c635444107748bfb470b04819932dde79eb`, 76,891,659 bytes), extracts it to `/opt/microsoft/powershell/7.7.1`, installs `libicu78` via `apt`, symlinks `/usr/bin/pwsh`, and invokes `pwsh -NoProfile -File` for all subsequent guest bootstrap scripts.
    - Runs `Initialize-HomeDisk.ps1` (§4 of design doc) → formats only if `blkid` empty, copies root `/home` skeleton, adds fstab UUID entry, mounts `/home`, verifies `findmnt`.
    - Runs `Install-GridDriver.ps1`:
      - Asserts Secure Boot off (`mokutil --sb-state` contains `SecureBoot disabled` or EFI var `SecureBoot` byte `00`).
@@ -129,7 +129,7 @@ stateDiagram-v2
 | `down` | `az vm deallocate` | Kept in Stopped-Deallocated | Kept | Kept | Wiped | ~1 min |
 | `reprovision` | `terraform apply -replace=azurerm_linux_virtual_machine.vm` (CLI refuses un-scoped `destroy`) | Destroyed & recreated | Recreated from image + cloud-init | **Untouched**, detached during VM destroy and reattached | Fresh | ~10–15 min (cloud-init) or ~2–4 min (Phase 4 image) |
 
-**Important Azure attachment caveat during replacement:** Azure detaches a data disk when a VM is deleted; `delete_on_termination = false` prevents Azure from deleting the disk. Terraform's `azurerm_virtual_machine_data_disk_attachment` handles detach/reattach in dependency order because `vm` is replaced before `attachment` re-links (Terraform graph sees `virtual_machine_id` referencing replaced `vm.id`, so attachment resource is replaced in order after VM creation — verify in Phase 1 `terraform plan` review that plan shows replacement of `attachment` alongside `vm` and **no action on `azurerm_managed_disk.home`**). CLI gate in `Reset-CloudWorkstation`: runs `terraform plan` first, parses JSON (`-out` plan + `terraform show -json`) and **hard-aborts** if the plan contains a `delete` action for `azurerm_managed_disk.home`. This is an executable safety gate on top of `prevent_destroy`.
+**Important Azure attachment caveat during replacement:** Azure detaches a data disk when a VM is deleted. The independent persistent `/home` disk is not deleted with the VM; `azurerm` 4.81.0 has no `delete_on_termination` attachment argument. Terraform's `azurerm_virtual_machine_data_disk_attachment` handles detach/reattach in dependency order because `vm` is replaced before `attachment` re-links (Terraform graph sees `virtual_machine_id` referencing replaced `vm.id`, so attachment resource is replaced in order after VM creation — verify in Phase 1 `terraform plan` review that plan shows replacement of `attachment` alongside `vm` and **no action on `azurerm_managed_disk.home`**). CLI gate in `Reset-CloudWorkstation`: runs `terraform plan` first, parses JSON (`-out` plan + `terraform show -json`) and **hard-aborts** if the plan contains a `delete` action for `azurerm_managed_disk.home`. This is an executable safety gate on top of `prevent_destroy`.
 
 ---
 
@@ -191,6 +191,50 @@ Moonlight Qt uses hardware decode where available:
 - **Local HDR must already be enabled before Moonlight connects**: known Moonlight Qt issue ([#1577](https://github.com/moonlight-stream/moonlight-qt/issues/1577)) reports that on KDE Wayland, Moonlight's HDR setting does not automatically switch the local monitor into HDR mode. On this operator's machine, HDR is already enabled on both `DP-2` and `DP-3`, so requirement is satisfied; setup guide still includes explicit verification via `kscreen-doctor -o`.
 
 ---
+
+### 4.5 GCP Hermes probe: verified display path and remaining capture issue
+
+The 2026-12-24 GCP probe reached the following working process architecture:
+
+- One system-level `az-cloud-ws-hermes.service` owns listeners 47984, 47989, 47990, and 48010. The user-level duplicate is disabled.
+- The unit supplies `QT_QPA_PLATFORM=wayland`, `XDG_CURRENT_DESKTOP=KDE`, and `XDG_SESSION_DESKTOP=KDE`, allowing Hermes to detect KWin and use `kscreen-doctor` successfully.
+- Hermes creates `Virtual-1` at 3840×2160@60 and enables HDR/WCG. Moonlight connects to the forced `Desktop` virtual display after the paired device is granted Direct Internet access.
+- `hermes-kms-compositor` 0.5.0-1 is installed and `libhermes-kms-gpu-pair.so` is mapped into the KWin process launched through `hermes-kms-kwin --session`.
+
+Measured results:
+
+- 3840×2160@60 HEVC Main10 SDR worked initially. The later virtual-display stream negotiated 10-bit HDR with Rec.2020 + SMPTE ST 2084 PQ and showed a usable KDE desktop.
+- Client measurements showed about 43 ms network latency and 0% drops. Verified stream logs had no DMA-BUF/OpenGL import errors.
+- The capture remained **AR24 CPU copy**, with a measured slow path of about 13.5 FPS and 40 ms host processing per frame. The GPU-pairing preload did not activate a 10-bit scanout on KWin 6.6.7. KWin also logged a `/dev/dri/renderD128` permission failure that needs investigation during the next controlled session.
+
+The production capture gate therefore remains open. Before implementing the durable module, prove an **AR30/AB30/XR30** framebuffer and sustained 60 FPS with a usable desktop. The official compositor package verified for the probe has SHA-256 `ed43645f69e192606c25be0f11b003bc80a6c8c8d13534756a47037df5c0e399`; do not treat its installation as proof of GPU pairing.
+
+### 4.6 Punktfunk probe: working HDR game branch, SDR desktop branch
+
+The 2026-12-25 follow-up installed Punktfunk 0.49.0 and patched gamescope `3.17.0.pfhdr45-1` beside the disabled Hermes service. Its verified game-path process architecture is:
+
+`Moonlight → Punktfunk GameStream → host-spawned headless punktfunk-gamescope → PipeWire P010 BT.2020/PQ DMA-BUF → NVENC HEVC Main10`
+
+- The `vkcube (test)` game session sustained 60.006 host FPS in a 30-second recording with zero dropped/repeated frames. Moonlight reported 60.00 decode FPS and 59.96 render FPS over 4 minutes 50 seconds, with 0.00% network drops and 73 ms average network latency.
+- The KWin `Desktop` branch instead created an 8-bit BGRx virtual output and negotiated SDR. Punktfunk's documented architecture requires gamescope for this Linux HDR path, so game success does not satisfy the usable-HDR-desktop gate.
+- The capture format was planar P010 rather than packed AR30/AB30/XR30. The host used zero-copy DMA-BUF with no CPU capture fallback.
+- Moonlight's old Sunshine UUID caused pre-pairing rejection. An isolated portable profile established a fresh identity, and `punktfunk-host ctl pin` completed pairing without exposing console credentials.
+
+### 4.7 Hermes SDR fallback: rejected on performance and capture architecture
+
+The 2560×2160@60 SDR test confirmed that disabling HDR does not change the underlying capture path. Hermes selected **AR24 CPU-copy**, while Moonlight measured **13.56 incoming/decode/render FPS** over 2 minutes 13 seconds. Average host processing was 22.4 ms; network and jitter loss were both 0.00%, isolating the failure to the host path.
+
+This configuration fails the owner's hard requirement for GPU rendering/capture and is unusable at 13–18 FPS. SDR-only deployment is not an acceptable fallback for the current Hermes/NVIDIA L4 path.
+
+### 4.8 AMD V710 / Hermes: zero-copy capture, rejected on frame rate
+
+The eastus AMD V710 probe paired and streamed 2560×2160@60 SDR after removing the cloud-image `blacklist amdgpu` entry, installing firmware, enabling `hermes_kms_plasma_gpu_pairing`, forcing the Desktop virtual display, and correcting the seatd unit to use `/usr/sbin/seatd`. Host logs selected `HERMES-1` with zero-copy DMA-BUF capture and `hevc_vaapi`; the encoded stream was 8-bit HEVC Main/NV12.
+
+The 2-minute-28-second client summary measured **13.56 incoming/decode/render FPS**, 5.9 ms host processing, 0.66 ms decode, 0.00% network/jitter loss, and 68 ms average network latency. The owner observed mostly about 12 FPS with brief 30–48 FPS bursts. This fails the sustained-60-FPS requirement, with the remaining bottleneck in host-side frame delivery rather than network transport or local decode; its exact mechanism is unproven. The VM was deallocated and had no persistent `/home` disk.
+
+A follow-up renderer-only probe verified KWin hardware composition: only connected `Virtual-1` remained as primary, Wayland EGL reported **AMD Radeon PRO V710**, and a KWin restart produced no software-fallback messages. The working configuration uses `initial_enabled=1`, a udev `/dev/amd-v710-render` alias, `KWIN_RENDER_NODES=/dev/amd-v710-render`, and `KWIN_DRM_DEVICES=/dev/amd-v710-render:/dev/dri/by-path/platform-hermes-kms.0-card`. Hermes was masked for the check, then unmasked and left enabled but inactive.
+
+The subsequent SDR stream measured **59.71 incoming/decode FPS and 59.70 render FPS** with 0.00% network loss. HEVC Main10 HDR measured **59.69 incoming/decode FPS and 59.60 render FPS**, with 0.00% network loss and 0.14% jitter loss. Live HDR overlay showed **60.36 FPS**. These results pass the production display gate; `docs/superpowers/specs/2026-12-25-amd-v710-production-design.md` is the approved production specification.
 
 ## 5. Port and Packet Flow
 
