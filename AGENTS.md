@@ -2,13 +2,21 @@
 
 ## Project Purpose
 
-Provision and operate a single-user Azure Spot GPU development workstation. The approved production target is eastus `Standard_NV12ads_V710_v5` (Ubuntu 26.04 + KDE Plasma Wayland, AMD Radeon PRO V710, Hermes 0.8.1 / Hermes-KMS 0.5.0, Moonlight 2560×2160@60 HEVC Main10 HDR). Both OS and `/home` are persistent Premium SSD v2 disks; local NVMe is disposable scratch only. The operator's local client is Debian 13 Plasma Wayland with AMD RX 6700 XT (`1002:73df`) and dual HP OMEN Transcend 32 OLED monitors (HDR-capable).
+Provision and operate a single-user Azure Spot GPU development workstation. The approved production target is eastus `Standard_NV12ads_V710_v5` (Ubuntu 26.04 + KDE Plasma Wayland, AMD Radeon PRO V710, Hermes 0.8.1 / Hermes-KMS 0.5.0, Moonlight 2560×2160@60 HEVC Main10 HDR). The OS uses a persistent 1 TiB Premium SSD P30 disk, and `/home` uses a persistent 512 GiB Premium SSD v2 disk. Local NVMe is disposable scratch only. The operator's local client is Debian 13 Plasma Wayland with AMD RX 6700 XT (`1002:73df`) and dual HP OMEN Transcend 32 OLED monitors (HDR-capable).
+
+## Production State (verified 2026-12-25)
+
+- `wsprod-vm` in `rg-wsprod` is deployed, accepted, and deallocated. Its static public IP is `40.87.20.237`.
+- The final continuous-motion 2560×2160@60 HEVC Main10 HDR stream measured 60.00 incoming/decode FPS and 59.89 render FPS with zero-copy GPU capture and AMD hardware decode. Pairing and `/home` survived reprovisioning and deallocate/start verification.
+- Baseline resources are `ws-os-baseline-v1`, `ws-home-baseline-v1`, and Compute Gallery image `wsprod_recovery/ubuntu26-v710-v1` version `1.0.0`. The `/home` snapshot is incremental and reached 100% background copy.
+- Keep the VM, both active disks, both snapshots, and the gallery image unless the owner explicitly authorizes a lifecycle change. Optional rollback disks are disabled by default and create new disks when enabled.
+- Validation passes 40/40 Pester tests with 96.1% coverage of 77 PowerShell commands. Measured evidence is in `docs/probe-results.md`.
 
 ## Conventions and Hard Rules
 
 - Never use **Flatpak** or **Snap** packages or sandboxes anywhere in this project (local client, remote VM, scripts, docs, or tests). Install host-native packages (`.deb`/`apt`) or verified official standalone binaries (e.g. AppImage or upstream tarball).
 - Write scripts and the operator CLI in **cross-platform PowerShell (`pwsh`)**, using approved PowerShell verbs for functions (`Start-CloudWorkstation`, `Stop-CloudWorkstation`, `Get-CloudWorkstation`, `Reset-CloudWorkstation`, `Connect-CloudWorkstation`). Cloud-init's YAML wrapper may be minimal shell only to invoke `pwsh` or the installer `.run` binary.
-- Never destroy, overwrite, or reformat the `/home` managed disk during normal operations or re-provisioning. Keep `lifecycle { prevent_destroy = true }` on `azurerm_managed_disk.home`, `delete_on_termination = false` on its attachment, and never run un-scoped `terraform destroy` for routine teardown.
+- Never destroy, overwrite, or reformat the `/home` managed disk during normal operations or re-provisioning. Keep `lifecycle { prevent_destroy = true }` on `azurerm_managed_disk.home` and require the saved-plan no-delete guard on every reprovision; `azurerm` 4.81.0 has no `delete_on_termination` attachment argument. Never run un-scoped `terraform destroy` for routine teardown.
 - Pin external installers by version URL and SHA-256. Never switch the NVIDIA driver to `ubuntu-drivers` CUDA packages on Azure vGPU; use only the Azure-supported GRID driver for `NVadsA10_v5` with Secure Boot and vTPM disabled.
 - Never place passwords, API keys, or Sunshine admin credentials in cloud-init `custom_data` or Terraform state. Sunshine's web admin is created interactively by the operator via an SSH local port forward to `127.0.0.1:47990`.
 - Tests use Pester 5. Respect Pester 5 traps: one `BeforeAll` per `Describe` block, and no Markdown backtick fences inside double-quoted PowerShell here-strings. Target `> 85%` code coverage for PowerShell functions.
