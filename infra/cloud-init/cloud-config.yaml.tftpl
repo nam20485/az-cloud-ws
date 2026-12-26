@@ -1,0 +1,37 @@
+#cloud-config
+package_update: true
+packages:
+  - ca-certificates
+  - curl
+  - libicu78
+write_files:
+  - path: /opt/az-cloud-ws/Install-CloudWorkstationRuntime.sh
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      set -eu
+      archive=/tmp/powershell-7.7.1-linux-x64.tar.gz
+      curl --fail --location --silent --show-error https://github.com/PowerShell/PowerShell/releases/download/v7.7.1/powershell-7.7.1-linux-x64.tar.gz --output "$archive"
+      printf '%s  %s\n' 'a65a8c81e51dbc4d4f492c737b0a0c635444107748bfb470b04819932dde79eb' "$archive" | sha256sum --check --strict
+      mkdir -p /opt/microsoft/powershell/7.7.1
+      tar -xzf "$archive" -C /opt/microsoft/powershell/7.7.1
+      ln -sfn /opt/microsoft/powershell/7.7.1/pwsh /usr/bin/pwsh
+  - path: /opt/az-cloud-ws/Initialize-CloudWorkstation.ps1
+    permissions: "0755"
+    encoding: b64
+    content: ${bootstrap_script_b64}
+  - path: /opt/az-cloud-ws/Get-CloudWorkstationStatus.ps1
+    permissions: "0755"
+    encoding: b64
+    content: ${status_script_b64}
+  - path: /opt/az-cloud-ws/Submit-HermesPin.ps1
+    permissions: "0755"
+    encoding: b64
+    content: ${pin_script_b64}
+  - path: /opt/az-cloud-ws/Enable-HermesDirectInternet.ps1
+    permissions: "0755"
+    encoding: b64
+    content: ${direct_internet_script_b64}
+runcmd:
+  - [/opt/az-cloud-ws/Install-CloudWorkstationRuntime.sh]
+  - [pwsh, -NoProfile, -File, /opt/az-cloud-ws/Initialize-CloudWorkstation.ps1]
