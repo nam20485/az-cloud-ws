@@ -10,6 +10,13 @@ if (Test-Path $bootstrapSentinel) {
     exit 0
 }
 
+function Assert-NativeExit {
+    param([Parameter(Mandatory)][string]$Step)
+    if ($LASTEXITCODE -ne 0) {
+        throw "$Step failed with exit code $LASTEXITCODE"
+    }
+}
+
 $aptPackages = @(
     'acl',
     'build-essential',
@@ -34,9 +41,12 @@ $aptPackages = @(
 )
 
 sudo -n apt-get update
+Assert-NativeExit 'apt-get update'
 sudo -n apt-get install -y --no-install-recommends $aptPackages
+Assert-NativeExit 'apt-get install desktop packages'
 $kernelRelease = (uname -r).Trim()
 sudo -n apt-get install -y --no-install-recommends "linux-headers-$kernelRelease"
+Assert-NativeExit 'apt-get install kernel headers'
 
 $downloads = @(
     @{
@@ -76,13 +86,16 @@ foreach ($download in $downloads) {
     }
     if ($download.Name.EndsWith('.deb')) {
         sudo -n apt-get install -y --no-install-recommends $destination
+        Assert-NativeExit "apt-get install $($download.Name)"
     }
 }
 
 $powerShellRoot = '/opt/microsoft/powershell/7.7.1'
 New-Item -ItemType Directory -Force -Path $powerShellRoot | Out-Null
 sudo -n tar -xzf (Join-Path $downloadRoot 'powershell-7.7.1-linux-x64.tar.gz') -C $powerShellRoot
+Assert-NativeExit 'extract PowerShell runtime'
 sudo -n ln -sfn "$powerShellRoot/pwsh" /usr/bin/pwsh
+Assert-NativeExit 'link pwsh'
 
 $blacklistPath = '/etc/modprobe.d/blacklist-radeon-instinct.conf'
 if (Test-Path $blacklistPath) {
@@ -107,16 +120,22 @@ ACTION=="add|change", SUBSYSTEM=="drm", KERNEL=="renderD*", ATTRS{vendor}=="0x10
 '@ | Set-Content -LiteralPath '/etc/udev/rules.d/99-amd-v710-render.rules'
 
 sudo -n usermod -aG input,video,render $adminUser
+Assert-NativeExit 'usermod render groups'
 sudo -n loginctl enable-linger $adminUser
 sudo -n /usr/lib/hermes-kms/hermes-kms-setup configure --user $adminUid
+Assert-NativeExit 'hermes-kms-setup configure'
 @'
 options hermes_kms initial_enabled=1 outputs=1 session_devices=4
 '@ | Set-Content -LiteralPath '/etc/modprobe.d/hermes-kms.conf'
 sudo -n dkms autoinstall
+Assert-NativeExit 'dkms autoinstall'
 sudo -n modprobe hermes_kms
+Assert-NativeExit 'modprobe hermes_kms'
 sudo -n modprobe amdgpu
+Assert-NativeExit 'modprobe amdgpu'
 sudo -n udevadm control --reload-rules
 sudo -n udevadm trigger --subsystem-match=drm
+Assert-NativeExit 'udevadm trigger'
 
 $cloudAuthorizedKeys = @()
 $cloudAuthorizedKeysPath = "$adminHome/.ssh/authorized_keys"
@@ -129,11 +148,15 @@ if (Test-Path $homeDevice) {
     $homeFileSystem = sudo -n blkid -o value -s TYPE $homeDevice
     if ([string]::IsNullOrWhiteSpace($homeFileSystem)) {
         sudo -n mkfs.ext4 -F $homeDevice
+        Assert-NativeExit 'mkfs.ext4 home'
         $homeSeed = '/mnt/az-cloud-ws-home-seed'
         New-Item -ItemType Directory -Force -Path $homeSeed | Out-Null
         sudo -n mount $homeDevice $homeSeed
+        Assert-NativeExit 'mount home seed'
         sudo -n cp -a "$adminHome" "$homeSeed/"
+        Assert-NativeExit 'seed home'
         sudo -n umount $homeSeed
+        Assert-NativeExit 'umount home seed'
     }
     $homeEntry = "$homeDevice /home ext4 defaults,nofail 0 2"
     if (-not (Select-String -LiteralPath '/etc/fstab' -SimpleMatch $homeEntry -Quiet)) {
@@ -141,6 +164,7 @@ if (Test-Path $homeDevice) {
     }
     if (-not (mountpoint -q /home)) {
         sudo -n mount /home
+        Assert-NativeExit 'mount /home'
     }
 }
 
@@ -163,6 +187,7 @@ if (Test-Path $scratchDevice) {
     $scratchFileSystem = sudo -n blkid -o value -s TYPE $scratchDevice
     if ([string]::IsNullOrWhiteSpace($scratchFileSystem)) {
         sudo -n mkfs.ext4 -F $scratchDevice
+        Assert-NativeExit 'mkfs.ext4 scratch'
     }
     New-Item -ItemType Directory -Force -Path '/mnt/scratch' | Out-Null
     $scratchEntry = "$scratchDevice /mnt/scratch ext4 defaults,nofail 0 2"
@@ -171,6 +196,7 @@ if (Test-Path $scratchDevice) {
     }
     if (-not (mountpoint -q /mnt/scratch)) {
         sudo -n mount /mnt/scratch
+        Assert-NativeExit 'mount /mnt/scratch'
     }
 }
 
@@ -181,6 +207,7 @@ User=nam20485
 Session=plasma.desktop
 '@ | Set-Content -LiteralPath '/etc/sddm.conf.d/10-ws-autologin.conf'
 sudo -n systemctl enable sddm
+Assert-NativeExit 'enable sddm'
 
 New-Item -ItemType Directory -Force -Path '/etc/systemd/system/sddm.service.d' | Out-Null
 @'

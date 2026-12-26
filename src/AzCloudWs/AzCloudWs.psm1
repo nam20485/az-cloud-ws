@@ -90,10 +90,19 @@ function Update-CloudWorkstationAccess {
         throw "Invalid public IP address returned: $publicIp"
     }
     $cidr = "$publicIp/32"
+    $planPath = Join-Path $script:AzCloudWsConfig.TerraformRoot 'update-access.tfplan'
     Invoke-TerraformCli -WorkingDirectory $script:AzCloudWsConfig.TerraformRoot -Arguments @(
-        'apply', '-auto-approve',
-        '-var', "allowed_source_cidrs=[`"$cidr`"]"
+        'plan',
+        '-target=azurerm_network_security_group.ws',
+        '-var', "allowed_source_cidrs=[`"$cidr`"]",
+        '-out', $planPath
     ) | Out-Null
+    $plan = Invoke-TerraformCli -WorkingDirectory $script:AzCloudWsConfig.TerraformRoot -Arguments @('show', '-json', $planPath) | ConvertFrom-Json
+    $homeChange = $plan.resource_changes | Where-Object { $_.address -eq 'azurerm_managed_disk.home' }
+    if ($homeChange -and ($homeChange.change.actions -contains 'delete')) {
+        throw 'Refusing to apply a plan that includes home disk deletion'
+    }
+    Invoke-TerraformCli -WorkingDirectory $script:AzCloudWsConfig.TerraformRoot -Arguments @('apply', $planPath) | Out-Null
 }
 
 function Invoke-CloudWorkstationProbe {

@@ -77,13 +77,31 @@ Describe 'AzCloudWs lifecycle' {
         }
     }
 
-    It 'updates access only to the current public IP /32' {
+    It 'updates access with a scoped saved plan for the current public IP /32' {
         Mock Invoke-RestMethod -ModuleName AzCloudWs { return '203.0.113.10' }
         Mock Invoke-TerraformCli -ModuleName AzCloudWs { return '{}' }
         Update-CloudWorkstationAccess
         Assert-MockCalled Invoke-TerraformCli -ModuleName AzCloudWs -Times 1 -Exactly -ParameterFilter {
-            ($Arguments -join ' ') -match '203\.0\.113\.10/32' -and
-            ($Arguments -join ' ') -notmatch '0\.0\.0\.0/0'
+            $Arguments[0] -eq 'plan' -and
+            $Arguments -contains '-target=azurerm_network_security_group.ws' -and
+            ($Arguments -join ' ') -match '203\.0\.113\.10/32'
+        }
+        Assert-MockCalled Invoke-TerraformCli -ModuleName AzCloudWs -Times 1 -Exactly -ParameterFilter {
+            $Arguments[0] -eq 'apply' -and $Arguments -notcontains '-auto-approve'
+        }
+    }
+
+    It 'aborts access update when the scoped plan deletes the home disk' {
+        Mock Invoke-RestMethod -ModuleName AzCloudWs { return '203.0.113.10' }
+        Mock Invoke-TerraformCli -ModuleName AzCloudWs {
+            if ($Arguments[0] -eq 'show') {
+                return '{"resource_changes":[{"address":"azurerm_managed_disk.home","change":{"actions":["delete"]}}]}'
+            }
+            return '{}'
+        }
+        { Update-CloudWorkstationAccess } | Should -Throw '*home disk deletion*'
+        Assert-MockCalled Invoke-TerraformCli -ModuleName AzCloudWs -Times 0 -ParameterFilter {
+            $Arguments[0] -eq 'apply'
         }
     }
 
@@ -121,7 +139,7 @@ Describe 'AzCloudWs lifecycle' {
         Assert-MockCalled Invoke-AzCli -ModuleName AzCloudWs -Times 0
     }
 
-    It 'applies the approved OS disk performance through ARM' {
+    It 'applies the approved home disk performance through ARM' {
         Mock Get-AzureAccessToken -ModuleName AzCloudWs { return 'token' }
         Mock Invoke-RestMethod -ModuleName AzCloudWs {
             $script:CapturedDiskPatch = @{
@@ -129,11 +147,11 @@ Describe 'AzCloudWs lifecycle' {
                 Method = $Method
                 Body = $Body
             }
-            return [pscustomobject]@{ id = '/subscriptions/disks/wsprod-os' }
+            return [pscustomobject]@{ id = '/subscriptions/disks/wsprod-home' }
         }
         $env:AZURE_SUBSCRIPTION_ID = '16b01b89-c64e-4261-8a5c-42b5e6786cc8'
-        Set-CloudWorkstationDiskPerformance -DiskName wsprod-os
-        $script:CapturedDiskPatch.Uri | Should -Match 'resourceGroups/rg-wsprod/providers/Microsoft.Compute/disks/wsprod-os'
+        Set-CloudWorkstationDiskPerformance -DiskName wsprod-home
+        $script:CapturedDiskPatch.Uri | Should -Match 'resourceGroups/rg-wsprod/providers/Microsoft.Compute/disks/wsprod-home'
         $script:CapturedDiskPatch.Method | Should -Be 'Patch'
         $script:CapturedDiskPatch.Body | Should -Match '"diskIOPSReadWrite":\s*22800'
         $script:CapturedDiskPatch.Body | Should -Match '"diskMBpsReadWrite":\s*540'

@@ -120,6 +120,11 @@ Describe 'Cloud workstation bootstrap' {
         $content | Should -Not -Match 'Write-Output \$password|ConvertTo-Json \$password'
     }
 
+    It 'aborts bootstrap when a critical native command fails' {
+        $script:Bootstrap | Should -Match 'Assert-NativeExit'
+        $script:Bootstrap | Should -Match '\$LASTEXITCODE'
+    }
+
     It 'reports renderer, VAAPI, seat brokers, and listeners for acceptance' {
         $script:Status | Should -Match 'eglinfo'
         $script:Status | Should -Match 'vainfo'

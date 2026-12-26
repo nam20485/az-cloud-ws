@@ -117,6 +117,12 @@ Describe 'Terraform production contract' {
         $content | Should -Match 'output "baseline_image_version_id"'
     }
 
+    It 'provides a plan-ready example tfvars with required variables' {
+        $example = Get-TerraformText 'terraform.tfvars.example'
+        $example | Should -Match 'azure_subscription_id'
+        $example | Should -Match 'azure_tenant_id'
+    }
+
     It 'keeps rollback disks new and disabled unless requested' {
         $content = (Get-TerraformText 'recovery.tf') + (Get-TerraformText 'variables.tf')
         $content | Should -Match 'enable_rollback_disks'
