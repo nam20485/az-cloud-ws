@@ -17,6 +17,8 @@ crash.log
 # Runtime logs and scratch
 *.log
 logs/
+coverage.xml
+.superpowers/
 
 # OS/editor
 .DS_Store
