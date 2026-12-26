@@ -1,0 +1,12 @@
+name_prefix          = "wsprod"
+location             = "eastus"
+vm_size              = "Standard_NV12ads_V710_v5"
+admin_username       = "nam20485"
+ssh_public_key       = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExamplePlaceholder"
+allowed_source_cidrs = ["203.0.113.10/32"]
+os_disk_size_gb      = 1024
+home_disk_size_gb    = 512
+disk_iops            = 22800
+disk_throughput_mbps = 540
+enable_baseline_capture = false
+enable_rollback_disks   = false
